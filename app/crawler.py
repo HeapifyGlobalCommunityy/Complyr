@@ -76,14 +76,16 @@ def pdf_links(client: httpx.Client, url: str, title: str, source_name: str, list
     return found
 
 
-def discover_rss(client: httpx.Client, source_name: str, url: str):
+def discover_rss(client: httpx.Client, source_name: str, url: str, limit: int):
     response = fetch(client, url)
     root = ET.fromstring(response.content)
     items = root.findall(".//item")
     if not items:
         items = root.findall(".//{*}entry")
-    candidates = []
+    candidates = {}
     for item in items:
+        if len(candidates) >= limit:
+            break
         title = (item.findtext("title") or item.findtext("{*}title") or "RBI update").strip()
         link = item.findtext("link") or item.findtext("{*}link")
         if not link:
@@ -91,14 +93,20 @@ def discover_rss(client: httpx.Client, source_name: str, url: str):
             link = atom_link.get("href") if atom_link is not None else None
         published = item.findtext("pubDate") or item.findtext("{*}published") or item.findtext("{*}updated")
         if link:
-            candidates.extend(pdf_links(client, urljoin(url, link.strip()), title, source_name, url, published))
-    return candidates
+            found = pdf_links(client, urljoin(url, link.strip()), title, source_name, url, published)
+            for candidate in found:
+                candidates.setdefault(candidate.url, candidate)
+                if len(candidates) >= limit:
+                    break
+    return list(candidates.values())
 
 
-def discover_listing(client: httpx.Client, source_name: str, url: str):
+def discover_listing(client: httpx.Client, source_name: str, url: str, limit: int):
     soup = BeautifulSoup(fetch(client, url).text, "html.parser")
-    candidates = []
+    candidates = {}
     for anchor in soup.select("a[href]"):
+        if len(candidates) >= limit:
+            break
         title = anchor.get_text(" ", strip=True)
         href = urljoin(url, anchor.get("href", ""))
         if not title or not allowed_rbi_url(href):
@@ -111,10 +119,14 @@ def discover_listing(client: httpx.Client, source_name: str, url: str):
             continue
         lower_url = href.lower().split("?")[0]
         if lower_url.endswith(".pdf"):
-            candidates.append(Candidate(href, title, source_name, url))
+            candidates.setdefault(href, Candidate(href, title, source_name, url))
         elif any(key in href.lower() for key in ("notificationuser.aspx?id=", "bs_viewmasdirections", "bs_viewnbfcnotification.aspx?")):
-            candidates.extend(pdf_links(client, href, title, source_name, url))
-    return candidates
+            found = pdf_links(client, href, title, source_name, url)
+            for candidate in found:
+                candidates.setdefault(candidate.url, candidate)
+                if len(candidates) >= limit:
+                    break
+    return list(candidates.values())
 
 
 def process_candidate(candidate: Candidate, client: httpx.Client):
@@ -144,8 +156,13 @@ def process_pdf_content(candidate: Candidate, content: bytes, content_type="appl
                 DocumentVersion.sha256 == digest,
             ))
             if existing:
+                version = session.get(DocumentVersion, existing)
+                if candidate.publication_date and version and not version.publication_date:
+                    version.publication_date = candidate.publication_date
+                    session.commit()
+                    return "metadata_updated"
                 return "unchanged"
-        pages, extraction_method, page_count = extract_pdf(content)
+        pages, extraction_method, page_count, page_quality = extract_pdf(content)
         full_text, chunks = make_chunks(pages)
         if not full_text.strip():
             raise ValueError("PDF extraction and OCR produced no text")
@@ -170,6 +187,7 @@ def process_pdf_content(candidate: Candidate, content: bytes, content_type="appl
             page_count=page_count,
             extraction_method=extraction_method,
             normalized_text=full_text,
+            page_quality=page_quality,
         )
         session.add(version)
         session.flush()
@@ -192,25 +210,27 @@ def crawl_rbi():
     timeout = httpx.Timeout(45, connect=15)
     headers = {"User-Agent": settings.user_agent}
     with httpx.Client(timeout=timeout, headers=headers, follow_redirects=True) as client:
-        candidates = []
+        candidates = {}
         for source_name, url, source_type in RBI_SOURCES:
+            remaining = settings.max_documents_per_run - len(candidates)
+            if remaining <= 0:
+                logger.info("Discovery limit reached; leaving remaining RBI listings for a later run")
+                break
             try:
-                found = discover_rss(client, source_name, url) if source_type == "rss" else discover_listing(client, source_name, url)
-                candidates.extend(found)
+                found = discover_rss(client, source_name, url, remaining) if source_type == "rss" else discover_listing(client, source_name, url, remaining)
+                for candidate in found:
+                    candidates.setdefault(candidate.url, candidate)
                 logger.info("Found %d documents from %s", len(found), source_name)
             except Exception as exc:
                 logger.exception("Source discovery failed for %s", url)
                 save_failure(url, source_name, str(exc))
             time.sleep(0.5)
-        # Same PDF can be linked from several RBI sections. Keep the richest title.
-        unique = {}
-        for item in candidates:
-            unique.setdefault(item.url, item)
-            if len(unique) >= settings.max_documents_per_run:
-                break
+        # Discovery and processing share one cap, so a small run does not inspect
+        # every detail page before it starts downloading PDFs.
+        unique = list(candidates.values())
         results["discovered"] = len(unique)
         blocked_hosts = set()
-        for item in unique.values():
+        for item in unique:
             host = (urlparse(item.url).hostname or "").lower()
             if host in blocked_hosts:
                 results.setdefault("skipped_after_verification_block", 0)
@@ -218,6 +238,7 @@ def crawl_rbi():
                 continue
             try:
                 result = process_candidate(item, client)
+                results.setdefault(result, 0)
                 results[result] += 1
             except Exception as exc:
                 logger.exception("Ingestion failed for %s", item.url)

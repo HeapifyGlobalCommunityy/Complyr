@@ -2,6 +2,7 @@ from datetime import date, datetime, timezone
 
 from sqlalchemy import Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -38,6 +39,7 @@ class DocumentVersion(Base):
     page_count: Mapped[int] = mapped_column(Integer, default=0)
     extraction_method: Mapped[str] = mapped_column(String(100), default="pymupdf")
     normalized_text: Mapped[str] = mapped_column(Text, default="")
+    page_quality: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
     document: Mapped[Document] = relationship(back_populates="versions")
     chunks: Mapped[list["TextChunk"]] = relationship(back_populates="version", cascade="all, delete-orphan")
 

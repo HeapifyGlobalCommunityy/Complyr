@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from sqlalchemy import desc, func, select
 
 from app.celery_app import celery_app
@@ -61,6 +62,81 @@ def list_documents(limit: int = Query(default=50, ge=1, le=200)):
         return {"documents": result}
 
 
+@app.get("/documents/{document_id}/versions")
+def list_document_versions(document_id: int):
+    """Return the stored versions for one document, newest first."""
+    with SessionLocal() as session:
+        doc = session.get(Document, document_id)
+        if doc is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+
+        versions = session.scalars(
+            select(DocumentVersion)
+            .where(DocumentVersion.document_id == document_id)
+            .order_by(desc(DocumentVersion.fetched_at), desc(DocumentVersion.id))
+        ).all()
+
+        return {
+            "document_id": doc.id,
+            "title": doc.title,
+            "source_url": doc.source_url,
+            "versions": [
+                {
+                    "version_id": version.id,
+                    "sha256": version.sha256,
+                    "publication_date": version.publication_date.isoformat() if version.publication_date else None,
+                    "fetched_at": version.fetched_at.isoformat(),
+                    "page_count": version.page_count,
+                    "extraction_method": version.extraction_method,
+                }
+                for version in versions
+            ],
+        }
+
+
+@app.get("/documents/{document_id}/versions/{version_id}/quality")
+def get_version_quality(document_id: int, version_id: int):
+    """Return page-level OCR/text signals to help reviewers spot weak extraction."""
+    with SessionLocal() as session:
+        version = session.scalar(select(DocumentVersion).where(
+            DocumentVersion.id == version_id,
+            DocumentVersion.document_id == document_id,
+        ))
+        if version is None:
+            raise HTTPException(status_code=404, detail="Document version not found")
+        pages = version.page_quality or []
+        return {
+            "document_id": document_id,
+            "version_id": version_id,
+            "pages_review_recommended": sum(bool(page.get("low_text")) for page in pages),
+            "pages": pages,
+        }
+
+
+@app.get("/quality-review")
+def quality_review(limit: int = Query(default=50, ge=1, le=200)):
+    """List stored PDF pages whose extracted text is unusually short."""
+    with SessionLocal() as session:
+        versions = session.scalars(
+            select(DocumentVersion).where(DocumentVersion.page_quality.is_not(None))
+            .order_by(desc(DocumentVersion.fetched_at)).limit(limit)
+        ).all()
+        flagged = []
+        for version in versions:
+            pages = [page for page in (version.page_quality or []) if page.get("low_text")]
+            if pages:
+                doc = session.get(Document, version.document_id)
+                flagged.append({
+                    "document_id": version.document_id,
+                    "version_id": version.id,
+                    "title": doc.title if doc else None,
+                    "source_url": doc.source_url if doc else None,
+                    "sha256": version.sha256,
+                    "pages": pages,
+                })
+        return {"review_items": flagged}
+
+
 @app.get("/search")
 def search_documents(q: str = Query(min_length=2), limit: int = Query(default=10, ge=1, le=50)):
     with SessionLocal() as session:
@@ -106,3 +182,27 @@ def list_failures(limit: int = Query(default=50, ge=1, le=200)):
              "error": failure.error, "created_at": failure.created_at.isoformat()}
             for failure in failures
         ]}
+
+
+@app.post("/failures/{failure_id}/retry", status_code=202)
+def retry_failure(failure_id: int):
+    with SessionLocal() as session:
+        failure = session.get(IngestionFailure, failure_id)
+        if failure is None:
+            raise HTTPException(status_code=404, detail="Failure not found")
+        if failure.resolved_at is not None:
+            raise HTTPException(status_code=409, detail="Failure is already resolved")
+    task = celery_app.send_task("app.tasks.retry_failure_task", args=[failure_id])
+    return {"failure_id": failure_id, "task_id": task.id, "status": "retry_queued"}
+
+
+@app.post("/failures/{failure_id}/resolve")
+def resolve_failure(failure_id: int):
+    with SessionLocal() as session:
+        failure = session.get(IngestionFailure, failure_id)
+        if failure is None:
+            raise HTTPException(status_code=404, detail="Failure not found")
+        if failure.resolved_at is None:
+            failure.resolved_at = datetime.now(timezone.utc)
+            session.commit()
+        return {"failure_id": failure_id, "status": "resolved"}

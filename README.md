@@ -51,8 +51,13 @@ The scheduled crawler also runs daily at 2:00 AM India time. The first crawl can
 ## View what was ingested
 
 - **GET /documents** lists indexed documents and their latest stored versions.
+- **GET /documents/{document_id}/versions** lists every stored version for a document, newest first.
+- **GET /documents/{document_id}/versions/{version_id}/quality** shows page character counts, whether OCR ran, and pages with fewer than 80 extracted characters.
+- **GET /quality-review** lists pages flagged for manual review.
 - **GET /search?q=know+your+customer** searches extracted passages. Results include the RBI URL, page, section heading, version hash, and character offsets for citation.
-- **GET /failures** shows unresolved download or extraction failures for review.
+- **GET /failures** shows unresolved download or extraction failures, including IDs for actions. **POST /failures/{failure_id}/retry** queues a retry; **POST /failures/{failure_id}/resolve** marks a reviewed failure resolved.
+
+Low-text flags are review hints, not OCR accuracy scores. New PDF versions get page signals during ingestion. To add signals to existing versions, run `docker compose exec worker python -m app.quality_backfill`.
 
 Stop the services while keeping the downloaded corpus:
 
@@ -86,3 +91,11 @@ docker compose exec worker python -m app.local_import `
 ```
 
 The import reads the local file only; it does not make another request to RBI. It stores the original, hashes it, extracts/OCRs it, creates the version record, and indexes citation-ready passages. Replace the URL and title with those for the PDF you downloaded. Re-importing the same file and URL reports `unchanged` instead of duplicating the version.
+
+For several files, create `incoming/manifest.csv` with columns `filename,source_url,title,publication_date` (the date column is optional), then run:
+
+```powershell
+docker compose exec worker python -m app.local_import --manifest /incoming/manifest.csv
+```
+
+The importer reads every row in the manifest from files inside `incoming/` and reports each result. It is separate from RBI crawling and does not use `MAX_DOCUMENTS_PER_RUN`; the crawl limit continues to constrain automated discovery. Already imported files are marked unchanged, and a failure on one row does not prevent the remaining rows from being processed.
