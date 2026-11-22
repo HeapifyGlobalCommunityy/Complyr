@@ -243,11 +243,16 @@ Rules:
                 {"role": "user", "content": prompt},
             ],
             temperature=0.1,
-            response_format={"type": "json_object"},
+            max_tokens=4096,
         )
 
         raw_content = response.choices[0].message.content or "{}"
-        parsed = json.loads(raw_content)
+        clean_json = raw_content.strip()
+        if clean_json.startswith("```"):
+            clean_json = re.sub(r"^```(?:json)?\s*", "", clean_json)
+            clean_json = re.sub(r"\s*```$", "", clean_json)
+
+        parsed = json.loads(clean_json)
         items_raw = parsed.get("changes", [])
         return [SemanticDiffItemSchema(**item) for item in items_raw]
     except Exception as exc:
