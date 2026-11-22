@@ -11,6 +11,9 @@ class Settings:
     user_agent = os.getenv("CRAWL_USER_AGENT", "ComplyrIngestionBot/0.1 (contact: ops@example.com)")
     max_documents_per_run = int(os.getenv("MAX_DOCUMENTS_PER_RUN", "100"))
     ocr_enabled = os.getenv("OCR_ENABLED", "true").lower() == "true"
+    nvidia_api_key = os.getenv("NVIDIA_API_KEY", "")
+    nvidia_base_url = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
+    nemotron_model = os.getenv("NEMOTRON_MODEL", "nvidia/llama-3.1-nemotron-70b-instruct")
 
 
 settings = Settings()
