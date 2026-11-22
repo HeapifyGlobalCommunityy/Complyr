@@ -19,9 +19,11 @@ def normalize(text: str) -> str:
 def extract_pdf(content: bytes):
     pdf = fitz.open(stream=content, filetype="pdf")
     pages = []
+    quality = []
     used_ocr = False
     for page_index, page in enumerate(pdf):
         text = page.get_text("text").strip()
+        page_used_ocr = False
         if settings.ocr_enabled and len(text) < 30:
             try:
                 import pytesseract
@@ -30,13 +32,21 @@ def extract_pdf(content: bytes):
                 pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
                 image = Image.open(io.BytesIO(pix.tobytes("png")))
                 ocr_text = pytesseract.image_to_string(image, lang="eng")
+                page_used_ocr = True
                 if len(ocr_text.strip()) > len(text):
                     text = ocr_text
                     used_ocr = True
             except Exception as exc:
                 raise RuntimeError(f"OCR was needed but Tesseract could not run: {exc}") from exc
-        pages.append((page_index + 1, normalize(text)))
-    return pages, ("pymupdf+tesseract" if used_ocr else "pymupdf"), len(pdf)
+        normalized = normalize(text)
+        pages.append((page_index + 1, normalized))
+        quality.append({
+            "page_number": page_index + 1,
+            "character_count": len(normalized),
+            "ocr_used": page_used_ocr,
+            "low_text": len(normalized) < 80,
+        })
+    return pages, ("pymupdf+tesseract" if used_ocr else "pymupdf"), len(pdf), quality
 
 
 def make_chunks(pages, max_chars=1400):
