@@ -1,10 +1,38 @@
-.env
+# Virtual environment (large, and rebuilt from requirements)
 .venv/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-data/
-incoming/*.pdf
-.vscode/
-Complyr The Compliance Operating System for Indian NBFCs.pdf
+venv/
+env/
 
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets: never commit these
+.env
+.env.*
+*.pem
+*.key
+
+# Logs and local data
+*.log
+*.sqlite3
+*.db
+
+# Test and coverage output
+.coverage
+htmlcov/
+
+# Build output
+build/
+dist/
+*.egg-info/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
