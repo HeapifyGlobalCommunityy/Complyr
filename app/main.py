@@ -1,0 +1,205 @@
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+
+from fastapi import FastAPI, HTTPException, Query
+from sqlalchemy import desc, func, select
+
+from app.celery_app import celery_app
+from app.db import SessionLocal, init_db
+from app.models import Document, DocumentVersion, IngestionFailure, TextChunk
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(
+    title="Complyr RBI Ingestion Agent",
+    version="0.1.0",
+    description="Discovers RBI regulatory PDFs, preserves versions, extracts text, and indexes citable passages.",
+    lifespan=lifespan,
+)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post("/crawl")
+def start_crawl():
+    task = celery_app.send_task("app.tasks.crawl_rbi_task")
+    return {"task_id": task.id, "status": "queued"}
+
+
+@app.get("/documents")
+def list_documents(limit: int = Query(default=50, ge=1, le=200)):
+    with SessionLocal() as session:
+        docs = session.scalars(select(Document).order_by(desc(Document.first_seen_at)).limit(limit)).all()
+        result = []
+        for doc in docs:
+            version = session.scalar(
+                select(DocumentVersion).where(DocumentVersion.document_id == doc.id).order_by(desc(DocumentVersion.fetched_at)).limit(1)
+            )
+            result.append({
+                "id": doc.id,
+                "title": doc.title,
+                "source_url": doc.source_url,
+                "source_page_url": doc.source_page_url,
+                "source_name": doc.source_name,
+                "version_id": version.id if version else None,
+                "sha256": version.sha256 if version else None,
+                "publication_date": version.publication_date.isoformat() if version and version.publication_date else None,
+                "fetched_at": version.fetched_at.isoformat() if version else None,
+                "page_count": version.page_count if version else None,
+                "extraction_method": version.extraction_method if version else None,
+            })
+        return {"documents": result}
+
+
+@app.get("/documents/{document_id}/versions")
+def list_document_versions(document_id: int):
+    """Return the stored versions for one document, newest first."""
+    with SessionLocal() as session:
+        doc = session.get(Document, document_id)
+        if doc is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+
+        versions = session.scalars(
+            select(DocumentVersion)
+            .where(DocumentVersion.document_id == document_id)
+            .order_by(desc(DocumentVersion.fetched_at), desc(DocumentVersion.id))
+        ).all()
+
+        return {
+            "document_id": doc.id,
+            "title": doc.title,
+            "source_url": doc.source_url,
+            "versions": [
+                {
+                    "version_id": version.id,
+                    "sha256": version.sha256,
+                    "publication_date": version.publication_date.isoformat() if version.publication_date else None,
+                    "fetched_at": version.fetched_at.isoformat(),
+                    "page_count": version.page_count,
+                    "extraction_method": version.extraction_method,
+                }
+                for version in versions
+            ],
+        }
+
+
+@app.get("/documents/{document_id}/versions/{version_id}/quality")
+def get_version_quality(document_id: int, version_id: int):
+    """Return page-level OCR/text signals to help reviewers spot weak extraction."""
+    with SessionLocal() as session:
+        version = session.scalar(select(DocumentVersion).where(
+            DocumentVersion.id == version_id,
+            DocumentVersion.document_id == document_id,
+        ))
+        if version is None:
+            raise HTTPException(status_code=404, detail="Document version not found")
+        pages = version.page_quality or []
+        return {
+            "document_id": document_id,
+            "version_id": version_id,
+            "pages_review_recommended": sum(bool(page.get("low_text")) for page in pages),
+            "pages": pages,
+        }
+
+
+@app.get("/quality-review")
+def quality_review(limit: int = Query(default=50, ge=1, le=200)):
+    """List stored PDF pages whose extracted text is unusually short."""
+    with SessionLocal() as session:
+        versions = session.scalars(
+            select(DocumentVersion).where(DocumentVersion.page_quality.is_not(None))
+            .order_by(desc(DocumentVersion.fetched_at)).limit(limit)
+        ).all()
+        flagged = []
+        for version in versions:
+            pages = [page for page in (version.page_quality or []) if page.get("low_text")]
+            if pages:
+                doc = session.get(Document, version.document_id)
+                flagged.append({
+                    "document_id": version.document_id,
+                    "version_id": version.id,
+                    "title": doc.title if doc else None,
+                    "source_url": doc.source_url if doc else None,
+                    "sha256": version.sha256,
+                    "pages": pages,
+                })
+        return {"review_items": flagged}
+
+
+@app.get("/search")
+def search_documents(q: str = Query(min_length=2), limit: int = Query(default=10, ge=1, le=50)):
+    with SessionLocal() as session:
+        query = func.plainto_tsquery("english", q)
+        rank = func.ts_rank(TextChunk.search_vector, query)
+        rows = session.execute(
+            select(TextChunk, DocumentVersion, Document, rank.label("rank"))
+            .join(DocumentVersion, TextChunk.version_id == DocumentVersion.id)
+            .join(Document, DocumentVersion.document_id == Document.id)
+            .where(TextChunk.search_vector.op("@@")(query))
+            .order_by(desc(rank))
+            .limit(limit)
+        ).all()
+        return {
+            "query": q,
+            "results": [
+                {
+                    "title": doc.title,
+                    "document_id": doc.id,
+                    "version_id": version.id,
+                    "source_url": doc.source_url,
+                    "page_number": chunk.page_number,
+                    "section_heading": chunk.section_heading,
+                    "char_start": chunk.char_start,
+                    "char_end": chunk.char_end,
+                    "text": chunk.content,
+                    "sha256": version.sha256,
+                    "rank": float(score),
+                }
+                for chunk, version, doc, score in rows
+            ],
+        }
+
+
+@app.get("/failures")
+def list_failures(limit: int = Query(default=50, ge=1, le=200)):
+    with SessionLocal() as session:
+        failures = session.scalars(
+            select(IngestionFailure).where(IngestionFailure.resolved_at.is_(None)).order_by(desc(IngestionFailure.created_at)).limit(limit)
+        ).all()
+        return {"failures": [
+            {"id": failure.id, "source_url": failure.source_url, "source_name": failure.source_name,
+             "error": failure.error, "created_at": failure.created_at.isoformat()}
+            for failure in failures
+        ]}
+
+
+@app.post("/failures/{failure_id}/retry", status_code=202)
+def retry_failure(failure_id: int):
+    with SessionLocal() as session:
+        failure = session.get(IngestionFailure, failure_id)
+        if failure is None:
+            raise HTTPException(status_code=404, detail="Failure not found")
+        if failure.resolved_at is not None:
+            raise HTTPException(status_code=409, detail="Failure is already resolved")
+    task = celery_app.send_task("app.tasks.retry_failure_task", args=[failure_id])
+    return {"failure_id": failure_id, "task_id": task.id, "status": "retry_queued"}
+
+
+@app.post("/failures/{failure_id}/resolve")
+def resolve_failure(failure_id: int):
+    with SessionLocal() as session:
+        failure = session.get(IngestionFailure, failure_id)
+        if failure is None:
+            raise HTTPException(status_code=404, detail="Failure not found")
+        if failure.resolved_at is None:
+            failure.resolved_at = datetime.now(timezone.utc)
+            session.commit()
+        return {"failure_id": failure_id, "status": "resolved"}

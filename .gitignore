@@ -1,0 +1,10 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/
+incoming/*.pdf
+.vscode/
+Complyr The Compliance Operating System for Indian NBFCs.pdf
+
