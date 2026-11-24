@@ -1,4 +1,6 @@
 .env
+.env.*
+*.env
 .venv/
 __pycache__/
 *.py[cod]
@@ -7,4 +9,8 @@ data/
 incoming/*.pdf
 .vscode/
 Complyr The Compliance Operating System for Indian NBFCs.pdf
+final_diff*.json
+diff-*.json
+*.sqlite
+*.db
 

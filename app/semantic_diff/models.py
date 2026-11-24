@@ -42,8 +42,8 @@ class SemanticDiffItem(Base):
     # Modality: DISCRETIONARY_TO_MANDATORY, MANDATORY_TO_DISCRETIONARY, NEW_MANDATORY, PROHIBITION, RELAXED, UNCHANGED
     modality_shift: Mapped[str] = mapped_column(String(100), default="UNKNOWN")
 
-    clause_reference: Mapped[str] = mapped_column(String(200), index=True)  # e.g., "Chapter III, Section 3(a)"
-    title: Mapped[str] = mapped_column(String(500))
+    clause_reference: Mapped[str] = mapped_column(Text)  # e.g., "Chapter III, Section 3(a)"
+    title: Mapped[str] = mapped_column(Text)
     summary: Mapped[str] = mapped_column(Text)
     details_json: Mapped[str] = mapped_column(Text, default="{}")
 

@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import desc, select
 
 from app.db import SessionLocal
-from app.semantic_diff.engine import execute_semantic_diff
+from app.semantic_diff.engine import ComparisonInputError, VersionNotFoundError, execute_semantic_diff
 from app.semantic_diff.models import SemanticDiffJob
 
 router = APIRouter(prefix="/diff", tags=["Semantic Differentiator"])
@@ -12,21 +12,34 @@ router = APIRouter(prefix="/diff", tags=["Semantic Differentiator"])
 def compare_document_versions(
     base_version_id: int = Query(..., description="ID of the base DocumentVersion"),
     new_version_id: int = Query(..., description="ID of the new/amended DocumentVersion"),
+    base_page_start: int | None = Query(None, ge=1),
+    base_page_end: int | None = Query(None, ge=1),
+    new_page_start: int | None = Query(None, ge=1),
+    new_page_end: int | None = Query(None, ge=1),
 ):
+    if (base_page_start is None) != (base_page_end is None) or (new_page_start is None) != (new_page_end is None):
+        raise HTTPException(status_code=422, detail="Supply both start and end for each page range")
     with SessionLocal() as session:
         try:
-            job = execute_semantic_diff(session, base_version_id, new_version_id)
+            job = execute_semantic_diff(
+                session, base_version_id, new_version_id,
+                base_pages=(base_page_start, base_page_end) if base_page_start is not None else None,
+                new_pages=(new_page_start, new_page_end) if new_page_start is not None else None,
+            )
             return {
                 "job_id": job.id,
                 "base_version_id": job.base_version_id,
                 "new_version_id": job.new_version_id,
                 "status": job.status,
+                "review_reason": job.error_message,
                 "model_used": job.model_used,
                 "total_changes_detected": job.total_changes_detected,
                 "created_at": job.created_at.isoformat() if job.created_at else None,
             }
-        except ValueError as err:
+        except VersionNotFoundError as err:
             raise HTTPException(status_code=404, detail=str(err))
+        except ComparisonInputError as err:
+            raise HTTPException(status_code=422, detail=str(err))
         except Exception as err:
             raise HTTPException(status_code=500, detail=f"Comparison failed: {err}")
 
@@ -42,6 +55,7 @@ def list_diff_jobs(limit: int = Query(default=20, ge=1, le=100)):
                     "base_version_id": job.base_version_id,
                     "new_version_id": job.new_version_id,
                     "status": job.status,
+                    "review_reason": job.error_message,
                     "total_changes_detected": job.total_changes_detected,
                     "model_used": job.model_used,
                     "created_at": job.created_at.isoformat() if job.created_at else None,
@@ -64,6 +78,7 @@ def get_diff_job_results(job_id: int):
             "base_version_id": job.base_version_id,
             "new_version_id": job.new_version_id,
             "status": job.status,
+            "review_reason": job.error_message,
             "model_used": job.model_used,
             "total_changes_detected": job.total_changes_detected,
             "created_at": job.created_at.isoformat() if job.created_at else None,
