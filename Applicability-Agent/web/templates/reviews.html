@@ -1,0 +1,266 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Human Review Queue & Governance Sign-Off{% endblock %}
+
+{% block content %}
+<div class="space-y-8">
+
+  <!-- Header Section -->
+  <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+    <div>
+      <div class="flex items-center gap-2 mb-1">
+        <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+          Governance & Assurance
+        </span>
+        <span class="text-xs text-slate-500">• Section 9 Compliance Sign-Off</span>
+      </div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">Human Review & Decision Sign-Off Queue</h1>
+      <p class="text-xs text-slate-500 mt-1 max-w-3xl">
+        Automated regulatory assessments flagged with missing company attributes, ambiguous regulatory phrasing, or borderline applicability require formal compliance officer review and sign-off before entering production audit logs.
+      </p>
+    </div>
+
+    <!-- Quick Stats -->
+    <div class="flex items-center gap-3">
+      <div class="bg-amber-50 border border-amber-200 px-4 py-2.5 rounded-xl text-center">
+        <div class="text-2xl font-black text-amber-700 leading-none">{{ pending_reviews|length }}</div>
+        <div class="text-[10px] font-semibold text-amber-800 uppercase tracking-wider mt-1">Pending Sign-Off</div>
+      </div>
+      <div class="bg-emerald-50 border border-emerald-200 px-4 py-2.5 rounded-xl text-center">
+        <div class="text-2xl font-black text-emerald-700 leading-none">{{ reviewed_items|length }}</div>
+        <div class="text-[10px] font-semibold text-emerald-800 uppercase tracking-wider mt-1">Archived Sign-Offs</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 1: PENDING REVIEWS -->
+  <div class="space-y-4">
+    <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+      <h2 class="text-sm font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
+        <span>⚠️ Items Requiring Compliance Officer Determination</span>
+        <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">{{ pending_reviews|length }}</span>
+      </h2>
+      <span class="text-[11px] text-slate-400">Zero-Hallucination Safe Mode</span>
+    </div>
+
+    {% if pending_reviews %}
+      <div class="space-y-6">
+        {% for item in pending_reviews %}
+        <div class="complyr-card border-l-4 border-l-amber-500 p-6 space-y-5 shadow-sm">
+          
+          <!-- Top Row: Assessment ID & Entities -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <div class="flex items-center gap-2 mb-1.5 flex-wrap">
+                <span class="font-mono text-xs font-bold text-slate-800 bg-slate-100 px-2.5 py-0.5 rounded border border-slate-200">
+                  {{ item.assessment_id }}
+                </span>
+                <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-100 text-amber-800 border border-amber-200">
+                  Needs Human Review
+                </span>
+                <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600">
+                  Confidence: <strong class="text-amber-700">{{ (item.confidence_score * 100)|round|int }}% ({{ item.confidence_level }})</strong>
+                </span>
+                {% if item.is_demo_mode %}
+                <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                  Demo Mode
+                </span>
+                {% else %}
+                <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                  Live Mode
+                </span>
+                {% endif %}
+              </div>
+
+              <div class="text-base font-black text-slate-900 flex items-center gap-2">
+                <span>{{ item.company_name }}</span>
+                <span class="text-xs font-normal text-slate-400">(Profile v{{ item.company_version }})</span>
+              </div>
+              <div class="text-xs text-slate-600 mt-0.5">
+                Target Regulation: <strong class="text-slate-800">{{ item.regulation_title }}</strong> ({{ item.circular_number }})
+              </div>
+            </div>
+
+            <div class="text-right text-xs text-slate-500 flex sm:flex-col items-center sm:items-end justify-between">
+              <div>Assessed: <span class="font-medium text-slate-700">{{ item.assessed_at[:19]|replace('T', ' ') }} UTC</span></div>
+              <a href="{{ url_for('assessment_detail', assessment_id=item.assessment_id) }}" target="_blank" class="text-blue-600 hover:text-blue-800 font-bold text-xs mt-1 underline">
+                View Full Dossier ↗
+              </a>
+            </div>
+          </div>
+
+          <!-- Reason For Human Review -->
+          <div class="bg-amber-50/80 border border-amber-200 rounded-xl p-4 text-xs space-y-2">
+            <div class="font-bold text-amber-900 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+              <span>⚡ Flagged Trigger / Ambiguity Detail:</span>
+            </div>
+            <p class="text-amber-950 font-medium leading-relaxed">
+              {{ item.short_summary }}
+            </p>
+            {% if item.missing_information %}
+            <div class="mt-2 pt-2 border-t border-amber-200/60">
+              <span class="font-bold text-red-800 text-[11px] block mb-1">Missing Profile Attributes:</span>
+              <ul class="list-disc pl-5 space-y-0.5 text-red-900 font-mono text-[11px]">
+                {% for missing in item.missing_information %}
+                <li>{{ missing }}</li>
+                {% endfor %}
+              </ul>
+            </div>
+            {% endif %}
+          </div>
+
+          <!-- Supporting Regulatory Clauses (if available) -->
+          {% if item.supporting_clauses %}
+          <div class="space-y-2">
+            <span class="text-xs font-bold text-slate-700 uppercase tracking-wider">Associated Regulatory Clauses:</span>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {% for sc in item.supporting_clauses %}
+              <div class="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-slate-800">{{ sc.clause_number }}</span>
+                  <span class="text-[10px] text-slate-400">Page {{ sc.page_number }}</span>
+                </div>
+                <div class="text-slate-600 font-medium text-[11px]">{{ sc.heading }}</div>
+                <blockquote class="italic text-slate-500 text-[11px] border-l-2 border-slate-300 pl-2 mt-1">
+                  "{{ sc.source_text }}"
+                </blockquote>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+
+          <!-- Sign-Off Form -->
+          <form method="POST" action="{{ url_for('submit_review', assessment_id=item.assessment_id) }}" class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-4">
+            <div class="flex items-center justify-between">
+              <div class="text-xs font-black text-slate-800 uppercase tracking-wider">
+                ✍️ Compliance Officer Sign-Off & Determination Form
+              </div>
+              <span class="text-[10px] text-slate-400 italic">Overrides automated uncertainty flag</span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Officer Name & Role</label>
+                <input type="text" name="reviewer_name" value="Chief Compliance Officer" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white text-slate-900 font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none">
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Formal Determination Status</label>
+                <select name="final_status" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white text-slate-900 font-bold focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                  <option value="APPLICABLE" {% if item.status == 'APPLICABLE' %}selected{% endif %}>
+                    ✅ Confirmed APPLICABLE (Enforce Obligations)
+                  </option>
+                  <option value="NOT_APPLICABLE" {% if item.status == 'NOT_APPLICABLE' %}selected{% endif %}>
+                    ⛔ Confirmed NOT APPLICABLE (Out of Scope / Carved Out)
+                  </option>
+                  <option value="NEEDS_HUMAN_REVIEW" {% if item.status == 'NEEDS_HUMAN_REVIEW' %}selected{% endif %}>
+                    ⏳ Keep in PENDING Review (Escalate to Legal Council)
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Audit Trail Rationale / Legal Justification</label>
+              <textarea name="reviewer_comments" rows="2" placeholder="State specific business context, verified documentation, or interpretation rationale..." required class="w-full border border-slate-300 rounded-lg p-2.5 text-xs bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none">Verified with Risk & Legal. Entity meets regulatory scope criteria based on product portfolio assessment.</textarea>
+            </div>
+
+            <div class="flex justify-end pt-1">
+              <button type="submit" class="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg transition text-xs shadow flex items-center gap-2">
+                <span>Record Compliance Officer Sign-Off</span>
+                <span>→</span>
+              </button>
+            </div>
+          </form>
+
+        </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="complyr-card p-12 text-center space-y-3">
+        <div class="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-xl">
+          ✓
+        </div>
+        <h3 class="text-sm font-bold text-slate-800">Review Queue Cleared</h3>
+        <p class="text-xs text-slate-500 max-w-md mx-auto">
+          There are currently no compliance assessments requiring human review. All processed regulations have clear, deterministic applicability results with complete company profile data.
+        </p>
+      </div>
+    {% endif %}
+  </div>
+
+  <!-- SECTION 2: ARCHIVED / SIGNED-OFF REVIEWS -->
+  <div class="space-y-4 pt-6">
+    <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+      <h2 class="text-sm font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
+        <span>📜 Historical Compliance Sign-Offs & Formal Resolutions</span>
+        <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">{{ reviewed_items|length }}</span>
+      </h2>
+      <span class="text-[11px] text-slate-400">Immutable Governance Audit Log</span>
+    </div>
+
+    {% if reviewed_items %}
+      <div class="complyr-card overflow-hidden">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
+            <tr>
+              <th class="py-3 px-4 font-bold">Assessment ID</th>
+              <th class="py-3 px-4 font-bold">NBFC Entity</th>
+              <th class="py-3 px-4 font-bold">Target Regulation</th>
+              <th class="py-3 px-4 font-bold">Final Status</th>
+              <th class="py-3 px-4 font-bold">Reviewed By</th>
+              <th class="py-3 px-4 font-bold">Sign-Off Date</th>
+              <th class="py-3 px-4 font-bold">Officer Notes</th>
+              <th class="py-3 px-4 font-bold text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for item in reviewed_items %}
+            <tr class="hover:bg-slate-50/60 transition">
+              <td class="py-3 px-4 font-mono font-bold text-slate-900">
+                {{ item.assessment_id }}
+              </td>
+              <td class="py-3 px-4 font-medium text-slate-800">
+                {{ item.company_name }}
+              </td>
+              <td class="py-3 px-4 text-slate-600">
+                <div class="font-medium text-slate-900 truncate max-w-xs">{{ item.regulation_title }}</div>
+                <div class="text-[10px] text-slate-400 font-mono">{{ item.circular_number }}</div>
+              </td>
+              <td class="py-3 px-4">
+                <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase
+                  {% if item.status == 'APPLICABLE' %}bg-emerald-100 text-emerald-800 border border-emerald-300
+                  {% elif item.status == 'NOT_APPLICABLE' %}bg-slate-100 text-slate-800 border border-slate-300
+                  {% else %}bg-amber-100 text-amber-800 border border-amber-300{% endif %}">
+                  {{ item.status }}
+                </span>
+              </td>
+              <td class="py-3 px-4 text-slate-700 font-semibold">
+                {{ item.reviewer_name or 'Compliance Officer' }}
+              </td>
+              <td class="py-3 px-4 text-slate-500 text-[11px]">
+                {{ item.reviewed_at[:19]|replace('T', ' ') if item.reviewed_at else '—' }}
+              </td>
+              <td class="py-3 px-4 text-slate-600 italic text-[11px] max-w-xs truncate" title="{{ item.reviewer_comments }}">
+                "{{ item.reviewer_comments or 'N/A' }}"
+              </td>
+              <td class="py-3 px-4 text-right">
+                <a href="{{ url_for('assessment_detail', assessment_id=item.assessment_id) }}" class="text-blue-600 hover:text-blue-900 font-bold underline">
+                  View Dossier
+                </a>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="complyr-card p-6 text-center text-slate-400 text-xs">
+        No completed reviews yet recorded in this session.
+      </div>
+    {% endif %}
+  </div>
+
+</div>
+{% endblock %}

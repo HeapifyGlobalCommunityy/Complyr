@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Applicability Assessment Module{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">Applicability Assessment Module</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Evaluates legal and prudential applicability against the NBFC's layer, asset size, deposit status, and operational model.
+      </p>
+    </div>
+    
+    <span class="integration-core-pill">Core Engine Module</span>
+  </div>
+
+  <!-- Form Selection Card -->
+  <div class="complyr-card p-6">
+    <form method="POST" action="{{ url_for('applicability_view') }}" class="space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+            Select Regulated Entity (NBFC Profile)
+          </label>
+          <select name="nbfc_id" class="w-full rounded-lg border-slate-300 border p-2.5 text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500">
+            {% for n in nbfcs %}
+            <option value="{{ n.id }}" {% if selected_nbfc and selected_nbfc.id == n.id %}selected{% endif %}>
+              {{ n.name }} ({{ n.layer or 'No Layer' }} | ₹{{ n.asset_size_cr or '?' }} Cr)
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+            Select RBI Regulatory Circular
+          </label>
+          <select name="regulation_id" class="w-full rounded-lg border-slate-300 border p-2.5 text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500">
+            {% for r in regulations %}
+            <option value="{{ r.id }}" {% if selected_reg and selected_reg.id == r.id %}selected{% endif %}>
+              {{ r.circular_number }} — {{ r.title }}
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+
+      </div>
+
+      <div class="pt-2 flex justify-end">
+        <button type="submit" class="px-5 py-2.5 bg-brand-700 hover:bg-brand-800 text-white font-bold text-xs rounded-lg transition shadow-sm">
+          ⚖️ Evaluate Regulatory Applicability
+        </button>
+      </div>
+    </form>
+  </div>
+
+  {% if assessment %}
+  <!-- Results Display -->
+  <div class="complyr-card p-6 space-y-6">
+    
+    <!-- Top Result Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Applicability Determination</div>
+        <div class="flex items-center gap-3 mt-1">
+          {% if assessment.applicability.status == 'APPLICABLE' %}
+            <span class="px-3.5 py-1 rounded-full text-sm font-black badge-applicable">● APPLICABLE</span>
+          {% elif assessment.applicability.status == 'NOT_APPLICABLE' %}
+            <span class="px-3.5 py-1 rounded-full text-sm font-black badge-not-applicable">○ NOT APPLICABLE</span>
+          {% else %}
+            <span class="px-3.5 py-1 rounded-full text-sm font-black badge-needs-review">⚠️ NEEDS HUMAN REVIEW</span>
+          {% endif %}
+
+          <div class="flex items-center space-x-2 text-xs">
+            <span class="text-slate-400">Confidence:</span>
+            <div class="w-16 bg-slate-200 rounded-full h-2 overflow-hidden">
+              <div class="bg-blue-600 h-2 rounded-full" style="width: {{ (assessment.applicability.confidence_score * 100)|round }}%"></div>
+            </div>
+            <span class="font-bold text-slate-800">{{ (assessment.applicability.confidence_score * 100)|round }}%</span>
+          </div>
+        </div>
+      </div>
+
+      {% if assessment.applicability.status == 'APPLICABLE' %}
+      <a href="{{ url_for('impact_view', nbfc_id=assessment.nbfc_id, reg_id=assessment.regulation_id) }}" class="px-4 py-2 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-lg shadow-sm transition">
+        Analyze Business Impacts →
+      </a>
+      {% endif %}
+    </div>
+
+    <!-- Human Review Banner if required -->
+    {% if assessment.applicability.human_review_required %}
+    <div class="p-4 bg-amber-50 border border-amber-300 rounded-xl text-xs space-y-1.5">
+      <div class="font-bold text-amber-900 flex items-center gap-1.5">
+        <span>⚠️</span> Human Review Required Before Implementation
+      </div>
+      <ul class="list-disc list-inside text-amber-800 space-y-1">
+        {% for trigger in assessment.applicability.human_review_triggers %}
+        <li>{{ trigger }}</li>
+        {% endfor %}
+      </ul>
+      <div class="pt-2">
+        <a href="{{ url_for('reviews_view') }}" class="text-xs font-bold text-amber-900 underline">
+          Open Review & Approvals Queue →
+        </a>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Explanations & Rationale -->
+    <div class="space-y-2">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Executive Rationale</h3>
+      <p class="text-sm font-medium text-slate-800 bg-blue-50/50 p-4 rounded-xl border border-blue-100 leading-relaxed">
+        {{ assessment.applicability.primary_reason }}
+      </p>
+    </div>
+
+    <!-- Granular Criteria Comparison -->
+    {% if assessment.applicability.detailed_reasons %}
+    <div class="space-y-2">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Detailed Scope Comparison</h3>
+      <div class="p-4 bg-slate-50 rounded-xl border border-slate-200">
+        <ul class="space-y-1.5 text-xs text-slate-700">
+          {% for r in assessment.applicability.detailed_reasons %}
+          <li class="flex items-start gap-2">
+            <span class="text-blue-600 font-bold">•</span>
+            <span>{{ r }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Supporting Regulatory Clause Citations -->
+    <div class="space-y-3">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">
+        Regulatory Clause Evidence ({{ assessment.applicability.supporting_clauses|length }} Statutory Citations)
+      </h3>
+
+      {% if assessment.applicability.supporting_clauses %}
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {% for clause in assessment.applicability.supporting_clauses %}
+        <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-slate-900">{{ clause.clause_number }}: {{ clause.heading }}</span>
+            <span class="font-mono text-[10px] text-slate-400">{{ clause.clause_id }}</span>
+          </div>
+
+          <div class="p-2.5 bg-white rounded border border-slate-200 font-mono text-[11px] text-slate-700 leading-relaxed">
+            "{{ clause.text_snippet }}"
+          </div>
+
+          <div class="text-[11px] text-blue-800 font-medium pt-1">
+            <span class="text-slate-500">Applicability Trigger:</span> {{ clause.why_matched }}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="text-xs text-slate-400 italic">No specific enforceable clauses applied to this entity profile.</p>
+      {% endif %}
+    </div>
+
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

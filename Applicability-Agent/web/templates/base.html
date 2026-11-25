@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-slate-50">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Complyr — Regulatory Applicability Assessment System{% endblock %}</title>
+  
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              100: '#dbeafe',
+              200: '#bfdbfe',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+              800: '#1e40af',
+              900: '#1e3a8a',
+            }
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="h-full flex overflow-hidden text-slate-800 font-sans">
+  
+  <!-- SIDEBAR NAVIGATION -->
+  <aside class="sidebar flex-shrink-0 flex flex-col justify-between border-r border-slate-800 h-full no-print">
+    
+    <div class="flex-1 overflow-y-auto py-5 px-4 space-y-6">
+      
+      <!-- Brand Header -->
+      <a href="{{ url_for('index') }}" class="flex items-center space-x-3 px-2">
+        <div class="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center text-white font-black text-lg shadow-inner">
+          C
+        </div>
+        <div>
+          <span class="text-lg font-black text-white tracking-tight block">COMPLYR</span>
+          <span class="text-[10px] uppercase font-semibold tracking-wider text-slate-400 block -mt-1">
+            Applicability Assessment
+          </span>
+        </div>
+      </a>
+
+      <!-- Navigation Menus -->
+      <nav class="space-y-4">
+        
+        <div>
+          <div class="nav-section-title">Navigation</div>
+          
+          <a href="{{ url_for('index') }}" class="sidebar-nav-item {% if request.path == '/' %}active{% endif %}">
+            <span class="mr-3 text-base">📊</span>
+            <span>Compliance Overview</span>
+          </a>
+
+          <a href="{{ url_for('assess') }}" class="sidebar-nav-item {% if request.path == '/assess' %}active{% endif %}">
+            <span class="mr-3 text-base">⚖️</span>
+            <span>Applicability Assessment</span>
+          </a>
+
+          <a href="{{ url_for('profiles') }}" class="sidebar-nav-item {% if '/profiles' in request.path %}active{% endif %}">
+            <span class="mr-3 text-base">🏢</span>
+            <span>Company Profiles</span>
+          </a>
+
+          <a href="{{ url_for('regulations') }}" class="sidebar-nav-item {% if '/regulations' in request.path %}active{% endif %}">
+            <span class="mr-3 text-base">📜</span>
+            <span>Regulatory Documents</span>
+          </a>
+
+          <a href="{{ url_for('history_view') }}" class="sidebar-nav-item {% if '/history' in request.path or '/assessments' in request.path %}active{% endif %}">
+            <span class="mr-3 text-base">🗂️</span>
+            <span>Assessment History</span>
+          </a>
+
+          <a href="{{ url_for('reviews_view') }}" class="sidebar-nav-item {% if '/reviews' in request.path %}active{% endif %}">
+            <span class="mr-3 text-base">✍️</span>
+            <span class="flex-1">Human Review</span>
+            {% if g_pending_review_count %}
+            <span class="text-[10px] bg-amber-900/60 text-amber-300 px-1.5 py-0.5 rounded-full font-bold">
+              {{ g_pending_review_count }}
+            </span>
+            {% endif %}
+          </a>
+        </div>
+
+      </nav>
+    </div>
+
+    <!-- Bottom Sidebar Status Banner -->
+    <div class="p-4 border-t border-slate-800 bg-slate-950/60 text-xs">
+      <div class="flex items-center space-x-2 text-slate-400">
+        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+        <span class="font-medium text-slate-300 text-[11px]">RBI SBR Decision Engine Active</span>
+      </div>
+      <div class="text-[10px] text-slate-500 mt-1">Zero Hallucinations • Clause-Grounded</div>
+    </div>
+
+  </aside>
+
+  <!-- MAIN VIEWPORT -->
+  <div class="flex-1 flex flex-col h-full overflow-hidden">
+    
+    <!-- Top Bar -->
+    <header class="bg-white border-b border-slate-200 h-16 flex items-center justify-between px-6 flex-shrink-0 z-10 no-print">
+      
+      <!-- Active Entity Context -->
+      <div class="flex items-center space-x-4">
+        <div class="flex items-center space-x-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Active Company:</span>
+          <span class="text-xs font-bold text-slate-900 bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200 flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-blue-600"></span>
+            {{ g_active_company.name if g_active_company else 'No Company Selected' }}
+            <span class="text-[10px] text-slate-500 font-normal">({{ g_active_company.layer if g_active_company and g_active_company.layer else 'Layer Pending' }} | v{{ g_active_company.version if g_active_company else 1 }})</span>
+          </span>
+        </div>
+        <span class="text-slate-300">|</span>
+        <span class="text-[11px] text-slate-500 hidden sm:inline">
+          Decision Grounding: <strong class="text-emerald-700">100% Evidence Traceable</strong>
+        </span>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="flex items-center space-x-3">
+        <a href="{{ url_for('assess') }}" class="inline-flex items-center px-3.5 py-1.5 bg-brand-700 hover:bg-brand-800 text-white font-semibold text-xs rounded-lg shadow-sm transition">
+          ⚖️ New Assessment
+        </a>
+        <div class="flex items-center space-x-2 pl-3 border-l border-slate-200">
+          <div class="w-8 h-8 rounded-full bg-slate-800 text-white font-bold text-xs flex items-center justify-center">
+            CO
+          </div>
+          <div class="hidden md:block text-left">
+            <div class="text-xs font-bold text-slate-900 leading-tight">Compliance Officer</div>
+            <div class="text-[10px] text-slate-500">Regulatory Reviewer</div>
+          </div>
+        </div>
+      </div>
+
+    </header>
+
+    <!-- Flash Messages -->
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="px-6 pt-3 no-print">
+          {% for category, message in messages %}
+            <div class="p-3 rounded-lg text-xs font-medium {% if category == 'error' %}bg-red-50 text-red-800 border border-red-200{% else %}bg-blue-50 text-blue-800 border border-blue-200{% endif %}">
+              {{ message }}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <!-- Scrollable Main Content -->
+    <main class="flex-1 overflow-y-auto p-6 bg-slate-50">
+      <div class="max-w-7xl mx-auto space-y-6">
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+
+  </div>
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+
+{% block title %}Regulation Clauses — {{ regulation.title }}{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <div class="flex items-center gap-2 mb-1">
+        <a href="{{ url_for('regulations') }}" class="text-xs font-bold text-slate-500 hover:text-slate-800">← Back to Regulations</a>
+        <span class="text-slate-300">|</span>
+        <span class="text-xs font-mono text-blue-700 font-bold">{{ regulation.circular_number }}</span>
+      </div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">{{ regulation.title }}</h1>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <span class="px-2.5 py-1 bg-slate-100 text-slate-700 rounded text-xs font-bold font-mono">Version {{ regulation.version }}</span>
+      <a href="{{ url_for('assess', regulation_id=regulation.id) }}" class="px-4 py-2 bg-brand-700 hover:bg-brand-800 text-white font-bold text-xs rounded-lg shadow-sm transition">
+        Run Applicability Check →
+      </a>
+    </div>
+  </div>
+
+  <!-- Summary Card -->
+  <div class="complyr-card p-6 space-y-4">
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+      <div class="md:col-span-2 space-y-2">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Executive Intent & Summary</span>
+        <p class="text-slate-700 text-xs leading-relaxed bg-slate-50 p-4 rounded-xl border border-slate-200">
+          {{ regulation.summary }}
+        </p>
+      </div>
+
+      <div class="space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-200 text-slate-600">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Document Metadata</span>
+        <div>Authority: <strong class="text-slate-900">{{ regulation.issuing_authority }}</strong></div>
+        <div>Department: <strong class="text-slate-900">{{ regulation.department }}</strong></div>
+        <div>Published: <strong class="text-slate-900">{{ regulation.publication_date }}</strong></div>
+        <div>Effective: <strong class="text-slate-900">{{ regulation.effective_date }}</strong></div>
+        <div>Mode: 
+          {% if regulation.is_demo_mode %}
+            <span class="text-amber-800 font-bold">🧪 Synthetic Demo</span>
+          {% else %}
+            <span class="text-emerald-800 font-bold">🟢 Live Ingested</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clauses Breakdown -->
+  <div class="space-y-4">
+    <div class="flex items-center justify-between">
+      <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">
+        Extracted Statutory Clauses ({{ regulation.clauses|length }} Discrete Sections)
+      </h2>
+      <span class="text-xs text-slate-500">Each clause contains individual scope conditions and obligations</span>
+    </div>
+
+    <div class="space-y-4">
+      {% for clause in regulation.clauses %}
+      <div class="complyr-card p-5 space-y-3">
+        
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+          <div class="flex items-center gap-2">
+            <span class="font-extrabold text-sm text-blue-900">{{ clause.clause_number }}</span>
+            <span class="font-bold text-slate-800 text-sm">— {{ clause.heading }}</span>
+          </div>
+
+          <div class="flex items-center gap-2 text-xs">
+            {% if clause.page_number %}
+              <span class="text-slate-400 font-mono text-[11px]">Page {{ clause.page_number }}</span>
+              <span class="text-slate-300">|</span>
+            {% endif %}
+            <span class="font-mono text-[11px] text-slate-400">{{ clause.clause_id }}</span>
+          </div>
+        </div>
+
+        <!-- Verbatim Source Text -->
+        <div class="p-3 bg-slate-50 rounded-lg border border-slate-200 font-mono text-xs text-slate-800 leading-relaxed">
+          "{{ clause.text }}"
+        </div>
+
+        <!-- Scope Criteria, Exceptions, and Obligations Grid -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-1">
+          
+          <!-- Criteria -->
+          <div class="bg-blue-50/50 p-2.5 rounded border border-blue-100">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-blue-900 block mb-1">Applicability Criteria:</span>
+            {% if clause.criteria %}
+              <ul class="text-[11px] text-blue-800 space-y-0.5">
+                {% for k, v in clause.criteria.items() %}
+                <li>• {{ k|replace('_', ' ')|title }}: <strong>{{ v }}</strong></li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <span class="text-[11px] text-slate-400 italic">Universal scope</span>
+            {% endif %}
+          </div>
+
+          <!-- Exceptions -->
+          <div class="bg-amber-50/50 p-2.5 rounded border border-amber-100">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-amber-900 block mb-1">Exclusions & Carve-Outs:</span>
+            {% if clause.exceptions %}
+              <ul class="text-[11px] text-amber-800 space-y-0.5">
+                {% for exc in clause.exceptions %}
+                <li>• {{ exc }}</li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <span class="text-[11px] text-slate-400 italic">No stated exceptions</span>
+            {% endif %}
+          </div>
+
+          <!-- Obligations -->
+          <div class="bg-emerald-50/50 p-2.5 rounded border border-emerald-100">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-900 block mb-1">Mandated Obligations:</span>
+            {% if clause.obligations %}
+              <ul class="text-[11px] text-emerald-800 space-y-0.5">
+                {% for obl in clause.obligations %}
+                <li>• {{ obl }}</li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <span class="text-[11px] text-slate-400 italic">Refer to clause text</span>
+            {% endif %}
+          </div>
+
+        </div>
+
+      </div>
+      {% endfor %}
+    </div>
+
+  </div>
+
+</div>
+{% endblock %}
