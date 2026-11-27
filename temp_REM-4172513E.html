@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Complyr Remediation Dossier - REM-4172513E</title>
+<style>
+  body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 40px; color: #1a1a1a; }
+  h1 { color: #0a3d62; border-bottom: 2px solid #0a3d62; padding-bottom: 10px; }
+  h2 { color: #1e3799; margin-top: 30px; border-left: 4px solid #1e3799; padding-left: 10px; }
+  .badge { display: inline-block; padding: 4px 10px; border-radius: 4px; font-weight: bold; font-size: 12px; }
+  .badge-high { background-color: #eb4d4b; color: white; }
+  .card { border: 1px solid #dcdde1; border-radius: 6px; padding: 15px; margin-bottom: 15px; background: #f8f9fa; }
+  .redline-box { background: #ffffff; border-left: 4px solid #4a69bd; padding: 12px; margin: 10px 0; }
+  .deleted { text-decoration: line-through; color: #c0392b; background-color: #fadbd8; padding: 2px 4px; }
+  .added { color: #27ae60; background-color: #d4efdf; padding: 2px 4px; font-weight: bold; }
+  .hash-box { font-family: monospace; background: #2f3640; color: #4cd137; padding: 10px; border-radius: 4px; font-size: 13px; }
+  ul { line-height: 1.6; }
+</style>
+</head>
+<body>
+
+<h1>Complyr Compliance Remediation Dossier</h1>
+<p><strong>Plan ID:</strong> REM-4172513E | <strong>Status:</strong> <span class="badge" style="background-color: #27ae60; color: white;">APPROVED</span> | <strong>Generated:</strong> 2026-11-26 18:43:43 UTC</p>
+<p><strong>Scope:</strong> Remediation plan addressing string (string) for product 'string', journey 'string'. Severity: LOW.</p>
+
+<h2>1. Legal Policy & Contract Redlines (Task T23)</h2>
+
+<div class="card">
+  <strong>Target:</strong> Master Services Agreement - string &mdash; <em>Clause 7.2 (Data Protection & Sovereignty)</em><br/>
+  <div class="redline-box">
+    <p><strong>Current Text:</strong><br/><span class="deleted">"Vendor shall store data in accordance with standard cloud practices and industry standards."</span></p>
+    <p><strong>Proposed Redline:</strong><br/><span class="added">"Vendor covenants that all borrower personal data, transaction telemetry, and KYC records shall reside solely on servers located within the territory of India, without cross-border replication. Vendor shall provide quarterly compliance attestations and permit NBFC audit."</span></p>
+  </div>
+  <small><strong>Regulatory Rationale:</strong> Mandated by string (string) on data localization. | <strong>Citations:</strong> string</small>
+</div>
+
+<h2>2. Internal Risk Controls (Task T23)</h2>
+
+<div class="card">
+  <strong>Control ID:</strong> CTRL-STRING-01 &mdash; <strong>Enforce Verification of string in string</strong><br/>
+  <p>Automated gateway gate checking that all required regulatory pre-conditions for string are validated before moving loan application to disbursal.</p>
+  <small><strong>Type:</strong> PREVENTIVE | <strong>Frequency:</strong> PER_TRANSACTION | <strong>Owner:</strong> Engineering Lead - Digital Lending</small><br/>
+  <small><strong>Audit Evidence:</strong> Cryptographically signed JSON payload logged in Evidence Vault</small>
+</div>
+
+<h2>3. Engineering & Operational Tickets (Task T24)</h2>
+
+<div class="card">
+  <strong>Ticket ID:</strong> TIK-REM-4172513E-LEND-01 [<span class="badge badge-high">LOW</span>] &mdash; <strong>Implement Regulatory Control for string in string</strong><br/>
+  <p><strong>Assignee Role:</strong> Lead Backend Engineer - Onboarding Pod | <strong>System:</strong> JIRA</p>
+  <p><strong>Acceptance Criteria:</strong></p>
+  <ul>
+    <li>Verify customer journey 'string' strictly satisfies string.</li>
+    <li>Ensure all consent logs and evidence payloads are dispatched to Complyr Evidence Vault.</li>
+    <li>Verify third-party LSP does not collect prohibited telemetry.</li>
+    <li>Integration test suite passes with 100% compliance test coverage.</li>
+  </ul>
+</div>
+
+<h2>4. Compliance QA Test Cases (Task T24)</h2>
+
+<div class="card">
+  <strong>Test ID:</strong> TC-STRING-01 (API_PAYLOAD_CHECK) &mdash; <strong>Verify Non-Compliant Payload Rejection in string</strong><br/>
+  <p><strong>Preconditions:</strong> Mock staging environment with live Complyr checking hook.</p>
+  <p><strong>Expected Result:</strong> System must reject loan submission with AT_RISK or REJECTED status, flagging missing consent evidence before proceeding to disbursal.</p>
+</div>
+
+<h2>5. Vendor Due Diligence & Attestation (Task T25)</h2>
+
+<div class="card">
+  <strong>Target Vendor:</strong> string &mdash; <strong>Data Localization & Security Attestation</strong><br/>
+  <p><strong>Inquiry:</strong> "In accordance with string, confirm that all servers, databases, and backups storing NBFC customer data are hosted strictly within India."</p>
+  <small><strong>Acceptable Proof:</strong> Cloud provider region certificate (e.g. AWS ap-south-1 Mumbai) and SOC 2 Type II audit.</small>
+</div>
+
+<h2>6. Governance & Cryptographic Evidence Vault (Task T26 & T28)</h2>
+<p><strong>Mandatory Approver Roles:</strong> </p>
+<p><strong>Evidence Vault Hash (SHA-256 Tamper-Proof):</strong></p>
+<div class="hash-box">24cab689d7b41564249b711db35db3ff564f6d3d30c5d4ed2af078079fe56563</div>
+
+<h2>7. Regulatory Audit Trail: Human Decisions (Task T29)</h2>
+<p><em>Immutable log of all human actions: Who reviewed, When they reviewed, and What they decided.</em></p>
+
+<div class="card" style="border-left: 4px solid #f39c12; background: #fef9e7;">
+  <p><strong>Status: PENDING REVIEW</strong> &mdash; No human decisions recorded yet. Plan is awaiting mandatory sign-off from assigned executive roles.</p>
+</div>
+
+<br/><hr/>
+<small><em>Generated by Complyr Operating System for Indian NBFCs. Confidential regulatory assurance artifact.</em></small>
+</body>
+</html>

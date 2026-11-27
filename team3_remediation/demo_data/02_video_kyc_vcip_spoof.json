@@ -1,0 +1,24 @@
+{
+  "impact_id": "DEMO-GAP-002",
+  "regulation_source": "RBI Master Direction - Know Your Customer (KYC) Directions, 2025",
+  "clause_id": "Section 18 & Paragraph 27 (V-CIP Liveness & Geotagging Infrastructure)",
+  "clause_text": "Regulated Entities carrying out Video-based Customer Identification Process (V-CIP) shall ensure live, interaction-based video with GPS coordinates verifying customer location within India and ISO/IEC 30107-3 compliant Presentation Attack Detection (PAD).",
+  "citations": [
+    "rbi:kyc:2025#section-18",
+    "pmla:rules:2024#rule-9",
+    "rbi:cybersecurity:2024#sec-4"
+  ],
+  "nbfc_layer": "upper_layer",
+  "impacted_product": "Digital MSME Fast Track Working Capital",
+  "impacted_journey": "Customer Due Diligence & V-CIP Onboarding",
+  "impacted_vendor": "VisionAuth AI Technologies Pvt Ltd (V-CIP Engine)",
+  "impacted_components": [
+    "vcip_mobile_sdk",
+    "face_liveness_service",
+    "customer_acceptance_policy"
+  ],
+  "gap_description": "VisionAuth AI V-CIP SDK does not enforce real-time GPS coordinate capture on Android 14+ devices, and deepfake presentation attack detection is disabled in low-bandwidth fallback mode.",
+  "risk_severity": "CRITICAL",
+  "compliance_deadline": "2026-11-30",
+  "verification_confidence": 0.99
+}
