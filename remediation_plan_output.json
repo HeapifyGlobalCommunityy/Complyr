@@ -1,0 +1,121 @@
+{
+  "remediation_id": "REM-BD616643",
+  "impact_id": "IMP-RBI-2026-KYC-02",
+  "created_at": "2026-11-27T17:03:55.517507",
+  "summary": "Remediation plan addressing RBI Master Direction - Know Your Customer (KYC) Directions, 2025 (Section 18 (V-CIP Live Geotagging & Anti-Spoofing Controls)) for product 'Instant Credit Line App', journey 'Video KYC (V-CIP) Customer Verification'. Severity: HIGH.",
+  "policy_redlines": [
+    {
+      "document_target": "Customer Onboarding & Video KYC (V-CIP) Operating Procedure",
+      "target_clause_ref": "Section 4.3 (Live Geolocation & Spoof Prevention)",
+      "current_clause_text": "Customer identity may be confirmed via automated video recording or agent interview. Customer location is verified via customer self-declaration.",
+      "proposed_clause_text": "V-CIP must be performed strictly as a live, interaction-driven session with mandatory real-time geotagging (latitude & longitude) confirming customer physical presence inside India. Automated liveness and anti-spoofing algorithms certified under ISO 30107-3 must execute prior to onboarding approval.",
+      "rationale": "Mandated by RBI Master Direction - Know Your Customer (KYC) Directions, 2025 (Section 18 (V-CIP Live Geotagging & Anti-Spoofing Controls)) on anti-fraud V-CIP safeguards.",
+      "citations": [
+        "rbi:kyc:2025#section-18",
+        "pmla:rules:2024#rule-9"
+      ]
+    },
+    {
+      "document_target": "Master Services Agreement - QuickVerify AI Ltd (Video KYC SDK Provider)",
+      "target_clause_ref": "Clause 7.2 (Data Protection & Sovereignty)",
+      "current_clause_text": "Vendor shall store data in accordance with standard cloud practices and industry standards.",
+      "proposed_clause_text": "Vendor covenants that all borrower personal data, transaction telemetry, and KYC records shall reside solely on servers located within the territory of India, without cross-border replication. Vendor shall provide quarterly compliance attestations and permit NBFC audit.",
+      "rationale": "Mandated by RBI Master Direction - Know Your Customer (KYC) Directions, 2025 (Section 18 (V-CIP Live Geotagging & Anti-Spoofing Controls)) on data localization.",
+      "citations": [
+        "rbi:kyc:2025#section-18",
+        "pmla:rules:2024#rule-9"
+      ]
+    }
+  ],
+  "control_specifications": [
+    {
+      "control_id": "CTRL-KYC-VCIP-02",
+      "title": "Automated Geotagging & Spoof Detection Verification Gateway",
+      "description": "Gateway validation ensuring that V-CIP session metadata contains certified Indian coordinates and a passing liveness confidence score (>= 0.98) prior to loan origination.",
+      "control_type": "PREVENTIVE",
+      "frequency": "PER_TRANSACTION",
+      "evidence_required": "Cryptographically signed V-CIP session audit log + geo-coordinate payload",
+      "owner_role": "Head of KYC & Fraud Prevention"
+    }
+  ],
+  "tickets": [
+    {
+      "ticket_id": "TIK-REM-BD616643-KYC-01",
+      "target_system": "JIRA",
+      "project_key": "KYC",
+      "title": "Implement Mandatory Geotagging & Spoof Detection in Mobile V-CIP SDK",
+      "description": "Regulatory Gap: V-CIP onboarding SDK allows users to proceed without GPS coordinate validation, and vendor QuickVerify AI lacks ISO 30107-3 Level 2 anti-spoofing certification.\n\nRegulatory Authority: RBI Master Direction - Know Your Customer (KYC) Directions, 2025 (Section 18 (V-CIP Live Geotagging & Anti-Spoofing Controls))\nCitations: rbi:kyc:2025#section-18, pmla:rules:2024#rule-9",
+      "acceptance_criteria": [
+        "Capture precise device GPS coordinates at the start of the V-CIP video stream.",
+        "Block onboarding if GPS coordinates fall outside Indian sovereign borders.",
+        "Enforce real-time facial liveness check (active + passive) using certified SDK.",
+        "Log geotag and liveness verification hash to Complyr Evidence Vault."
+      ],
+      "priority": "HIGH",
+      "assignee_role": "Lead Mobile Engineer - Identity Pod",
+      "suggested_deadline": "2026-11-30"
+    }
+  ],
+  "test_cases": [
+    {
+      "test_id": "TC-KYC-VCIP-SPOOF-01",
+      "title": "Verify Spoof Video & Non-India GPS Coordinate Rejection in V-CIP",
+      "test_type": "API_PAYLOAD_CHECK",
+      "preconditions": "Staging environment with mock V-CIP verification endpoint.",
+      "steps": [
+        "Submit a synthetic pre-recorded video stream with zero micro-expressions.",
+        "Submit a location coordinate pointing outside India (e.g., Lat: 37.7749, Lng: -122.4194).",
+        "Call POST /v1/compliance/check for KYC journey."
+      ],
+      "expected_result": "System must return HTTP 422 with status 'REJECTED', identifying spoof detection failure and non-domestic geolocation violation. Application must not proceed."
+    }
+  ],
+  "vendor_items": [
+    {
+      "vendor_target": "QuickVerify AI Ltd (Video KYC SDK Provider)",
+      "requirement_topic": "V-CIP Infrastructure & Anti-Spoofing Certification",
+      "question_text": "In accordance with RBI Master Direction - Know Your Customer (KYC) Directions, 2025, confirm that your Video-KYC SDK incorporates presentation attack detection (PAD) certified under ISO/IEC 30107-3 standards and logs geo-coordinates.",
+      "acceptable_evidence": "NIST / iBeta Level 2 PAD certification report and Indian cloud hosting attestation."
+    }
+  ],
+  "human_review_required": true,
+  "review_status": "APPROVED",
+  "assigned_reviewers": [
+    "CHIEF_RISK_OFFICER",
+    "GENERAL_COUNSEL",
+    "HEAD_OF_COMPLIANCE"
+  ],
+  "review_decisions": [
+    {
+      "decision_id": "DEC-0001",
+      "remediation_id": "REM-BD616643",
+      "reviewer_name": "Ananya Sharma, CRO",
+      "reviewer_role": "CHIEF_RISK_OFFICER",
+      "decision": "APPROVED",
+      "comments": "Verified and approved by CHIEF_RISK_OFFICER in accordance with RBI Master Direction - Know Your Customer (KYC) Directions, 2025.",
+      "timestamp": "2026-11-27T17:03:55.525655",
+      "signature_hash": "4fbc6553bc1e9fd03828fb8f0f821482a668a4886152cb27e0fb9c2a955f0ead"
+    },
+    {
+      "decision_id": "DEC-0002",
+      "remediation_id": "REM-BD616643",
+      "reviewer_name": "Meera Sen, Advocate",
+      "reviewer_role": "GENERAL_COUNSEL",
+      "decision": "APPROVED",
+      "comments": "Verified and approved by GENERAL_COUNSEL in accordance with RBI Master Direction - Know Your Customer (KYC) Directions, 2025.",
+      "timestamp": "2026-11-27T17:03:55.525655",
+      "signature_hash": "11e2617bf2afad7e321912e0593f86d9b54132512bc00e05acb9a505a0fd9ff8"
+    },
+    {
+      "decision_id": "DEC-0003",
+      "remediation_id": "REM-BD616643",
+      "reviewer_name": "Rohan Mehta, Head of Compliance",
+      "reviewer_role": "HEAD_OF_COMPLIANCE",
+      "decision": "APPROVED",
+      "comments": "Verified and approved by HEAD_OF_COMPLIANCE in accordance with RBI Master Direction - Know Your Customer (KYC) Directions, 2025.",
+      "timestamp": "2026-11-27T17:03:55.525655",
+      "signature_hash": "56bf27a5161ba6aa74b2d64ef038637ace66a91f6edea81cc06f23c7b265ae27"
+    }
+  ],
+  "audit_hash": "ea252f4a5b1426128ec12bf406c058a56a470d6b4d4e40d6b666793b0f873584"
+}

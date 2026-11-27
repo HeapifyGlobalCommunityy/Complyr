@@ -1,0 +1,152 @@
+"""
+Complyr Team 3: Data Contracts and Schemas
+Defines the inputs from Team 2 (Impact Agent), outputs of Remediation Agent,
+and governance models for the Human Review Agent.
+"""
+
+from datetime import date, datetime
+from enum import Enum
+from typing import List, Optional, Dict, Any
+from pydantic import BaseModel, Field
+
+
+class RiskSeverity(str, Enum):
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+    CRITICAL = "CRITICAL"
+
+
+class ReviewStatus(str, Enum):
+    DRAFT = "DRAFT"
+    PENDING_APPROVAL = "PENDING_APPROVAL"
+    APPROVED = "APPROVED"
+    CHANGES_REQUESTED = "CHANGES_REQUESTED"
+    REJECTED = "REJECTED"
+    DISPATCHED = "DISPATCHED"
+    BLOCKED_LOW_CONFIDENCE = "BLOCKED_LOW_CONFIDENCE"
+
+
+class SystemTarget(str, Enum):
+    JIRA = "JIRA"
+    SERVICENOW = "SERVICENOW"
+    LINEAR = "LINEAR"
+    INTERNAL_CONTROL_REGISTER = "INTERNAL_CONTROL_REGISTER"
+    CONTRACT_MANAGEMENT = "CONTRACT_MANAGEMENT"
+
+
+# ==============================================================================
+# UPSTREAM INPUT CONTRACT (From Team 2: Impact Agent + Team 3: Verifier Agent)
+# ==============================================================================
+
+class ImpactAssessmentInput(BaseModel):
+    """Payload received by Remediation Agent from Team 2 (Impact Agent)
+
+    Already verified by the Verifier Agent for citations and grounding.
+    """
+    impact_id: str = Field(..., description="Unique ID of the detected impact")
+    regulation_source: str = Field(..., description="e.g. RBI NBFC Digital Lending Directions 2025")
+    clause_id: str = Field(..., description="e.g. Clause 4.2 / Section 7")
+    clause_text: str = Field(..., description="Exact regulatory text excerpt")
+    citations: List[str] = Field(..., description="Canonical source citations, e.g. ['rbi:12957#clause-2']")
+    nbfc_layer: str = Field(..., description="Base, Middle, or Upper Layer")
+    impacted_product: str = Field(..., description="e.g. personal_loan_dla")
+    impacted_journey: str = Field(..., description="e.g. onboarding, loan_disbursal, collections")
+    impacted_vendor: Optional[str] = Field(None, description="LSP or 3rd party vendor name if applicable")
+    impacted_components: List[str] = Field(default_factory=list, description="e.g. ['consent_screen', 'lsp_agreement', 'cic_reporting']")
+    gap_description: str = Field(..., description="Plain-language description of why the current state is non-compliant")
+    risk_severity: RiskSeverity = Field(..., description="Risk tier determining human-in-the-loop requirement")
+    compliance_deadline: Optional[str] = Field(None, description="Regulatory enforcement deadline YYYY-MM-DD")
+    verification_confidence: float = Field(..., ge=0.0, le=1.0, description="Confidence score from Verifier Agent")
+
+
+# ==============================================================================
+# REMEDIATION OUTPUT ARTIFACTS
+# ==============================================================================
+
+class PolicyRedline(BaseModel):
+    """Draft amendment to an internal policy document or vendor contract."""
+    document_target: str = Field(..., description="e.g. LSP Master Agreement, Fair Practices Code, Data Retention Policy")
+    target_clause_ref: str = Field(..., description="Clause number or section e.g. Clause 7.2 (Data Security)")
+    current_clause_text: Optional[str] = Field(None, description="Existing text before amendment")
+    proposed_clause_text: str = Field(..., description="Exact proposed replacement / insertion text")
+    rationale: str = Field(..., description="Why this amendment satisfies the regulatory mandate")
+    citations: List[str] = Field(default_factory=list, description="Associated RBI citations")
+
+
+class ControlSpecification(BaseModel):
+    """New or updated control to be registered in the NBFC's Risk & Control Register."""
+    control_id: str = Field(..., description="Unique control ID, e.g. CTRL-DLD-LSP-04")
+    title: str = Field(..., description="Concise control title")
+    description: str = Field(..., description="Detailed control procedure")
+    control_type: str = Field(..., description="PREVENTIVE, DETECTIVE, or CORRECTIVE")
+    frequency: str = Field(..., description="REAL_TIME, DAILY, PER_TRANSACTION, QUARTERLY")
+    evidence_required: str = Field(..., description="Artifact required to prove compliance during audit")
+    owner_role: str = Field(..., description="e.g. Head of Infosec, VP Engineering, Vendor Manager")
+
+
+class EngineeringTicket(BaseModel):
+    """Ready-to-dispatch engineering or operational ticket (e.g. Jira / ServiceNow)."""
+    ticket_id: str = Field(..., description="Local identifier for the ticket")
+    target_system: SystemTarget = Field(default=SystemTarget.JIRA)
+    project_key: str = Field(..., description="e.g. APP, FIN, RISK")
+    title: str = Field(..., description="Ticket summary")
+    description: str = Field(..., description="Context, regulatory reference, and requirements")
+    acceptance_criteria: List[str] = Field(..., description="Unambiguous bullet points that QA/Engineering must meet")
+    priority: RiskSeverity = Field(...)
+    assignee_role: str = Field(..., description="e.g. Mobile Lead, Backend Architect, Legal Counsel")
+    suggested_deadline: Optional[str] = Field(None)
+
+
+class ComplianceTestCase(BaseModel):
+    """Test case to verify remediation in Staging / Production."""
+    test_id: str = Field(..., description="e.g. TEST-REG-DLD-001")
+    title: str = Field(..., description="What the test validates")
+    test_type: str = Field(..., description="API_PAYLOAD_CHECK, UI_CONSENT_AUDIT, DB_LOCALIZATION_CHECK, VENDOR_AUDIT")
+    preconditions: str = Field(..., description="Environment prerequisites")
+    steps: List[str] = Field(..., description="Execution steps")
+    expected_result: str = Field(..., description="What success looks like")
+
+
+class VendorQuestionnaireItem(BaseModel):
+    """Due-diligence inquiry or attestation request for external LSPs/vendors."""
+    vendor_target: str = Field(..., description="Target vendor name or type")
+    requirement_topic: str = Field(..., description="e.g. Data Localization, ISO 27001 Certification")
+    question_text: str = Field(..., description="Formal question for vendor compliance team")
+    acceptable_evidence: str = Field(..., description="e.g. SOC2 Type II report, AWS Mumbai architecture diagram")
+
+
+class ReviewDecision(BaseModel):
+    """Task T29: Log of every human review decision (who, when, what) with timestamp and hash."""
+    decision_id: str = Field(..., description="Unique decision ID e.g. DEC-0001")
+    remediation_id: str = Field(..., description="Associated remediation plan ID")
+    reviewer_name: str = Field(..., description="Name of the executive (Who)")
+    reviewer_role: str = Field(..., description="Role: CRO, CISO, GC, etc.")
+    decision: ReviewStatus = Field(..., description="Decision: APPROVED, CHANGES_REQUESTED, REJECTED (What)")
+    comments: str = Field(..., description="Reviewer rationale and feedback")
+    timestamp: datetime = Field(default_factory=datetime.utcnow, description="Exact timestamp (When)")
+    signature_hash: Optional[str] = Field(None, description="SHA-256 digital signature of this specific decision")
+
+
+# ==============================================================================
+# MASTER REMEDIATION PLAN & HUMAN REVIEW
+# ==============================================================================
+
+class RemediationPlan(BaseModel):
+    """The master deliverable produced by the Remediation Agent."""
+    remediation_id: str = Field(..., description="Unique remediation plan identifier")
+    impact_id: str = Field(..., description="Linked impact assessment ID")
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    summary: str = Field(..., description="Executive summary of remediation scope")
+    policy_redlines: List[PolicyRedline] = Field(default_factory=list)
+    control_specifications: List[ControlSpecification] = Field(default_factory=list)
+    tickets: List[EngineeringTicket] = Field(default_factory=list)
+    test_cases: List[ComplianceTestCase] = Field(default_factory=list)
+    vendor_items: List[VendorQuestionnaireItem] = Field(default_factory=list)
+    
+    # Governance & Human-in-the-Loop (Tasks T26, T28, T29)
+    human_review_required: bool = Field(True, description="Enforced for HIGH/CRITICAL or low confidence")
+    review_status: ReviewStatus = Field(default=ReviewStatus.DRAFT)
+    assigned_reviewers: List[str] = Field(default_factory=list, description="Roles that must sign off (e.g. CRO, CISO, GC)")
+    review_decisions: List[ReviewDecision] = Field(default_factory=list, description="Task T29: Complete audit log of who, when, what")
+    audit_hash: Optional[str] = Field(None, description="SHA-256 hash of entire plan for Evidence Vault")

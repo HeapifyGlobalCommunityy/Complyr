@@ -1,0 +1,23 @@
+{
+  "impact_id": "DEMO-GAP-003",
+  "regulation_source": "RBI Master Direction on Information Technology Governance, Risk, Controls and Assurance Practices, 2023 / Updated 2025",
+  "clause_id": "Chapter 4 (Business Continuity Planning & Cloud Disaster Recovery in India)",
+  "clause_text": "Regulated Entities utilizing cloud service providers for core lending or loan management systems must maintain a secondary Disaster Recovery (DR) site situated in a different Indian seismic zone with Recovery Point Objective (RPO) <= 15 minutes.",
+  "citations": [
+    "rbi:itgov:2023#chapter-4",
+    "rbi:outsourcing:2024#sec-11"
+  ],
+  "nbfc_layer": "upper_layer",
+  "impacted_product": "Secured Housing Loan & LAP",
+  "impacted_journey": "Core Loan Origination & Management System (FinnOne)",
+  "impacted_vendor": "CloudCore Hosting Solutions Ltd (Cloud Infrastructure Provider)",
+  "impacted_components": [
+    "finnone_database_cluster",
+    "dr_site_configuration",
+    "bcp_dr_policy"
+  ],
+  "gap_description": "Secondary Disaster Recovery site for core FinnOne loan database is hosted in Singapore instead of an alternate Indian geographical zone, violating sovereign boundary and RBI IT Governance directions.",
+  "risk_severity": "HIGH",
+  "compliance_deadline": "2026-12-15",
+  "verification_confidence": 0.97
+}
