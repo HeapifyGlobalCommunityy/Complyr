@@ -1,48 +1,48 @@
-# Virtual environment (large, and rebuilt from requirements)
-.env
-.env.*
-*.env
-.venv/
-venv/
-env/
-
-# Python caches
+# ── Python ─────────────────────────────────────────────────────────────────────
 __pycache__/
 *.pyc
 *.pyo
+*.pyd
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 
-# Secrets: never commit these
+# ── Virtual environments ────────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+
+# ── Secrets — never commit ──────────────────────────────────────────────────────
 .env
 .env.*
 *.pem
 *.key
+
+# ── Local data & storage ────────────────────────────────────────────────────────
 data/
 incoming/*.pdf
-.vscode/
-Complyr The Compliance Operating System for Indian NBFCs.pdf
-final_diff*.json
-diff-*.json
 *.sqlite
-*.db
-
-# Logs and local data
-*.log
 *.sqlite3
 *.db
 
-# Test and coverage output
+# ── Generated outputs ────────────────────────────────────────────────────────────
+remediation_dossier.html
+remediation_plan_output.json
+temp_REM-*.html
+final_diff*.json
+diff-*.json
+*.log
+
+# ── Test & coverage ─────────────────────────────────────────────────────────────
 .coverage
 htmlcov/
 
-# Build output
+# ── Build ───────────────────────────────────────────────────────────────────────
 build/
 dist/
 *.egg-info/
 
-# Editors and OS
+# ── Editors & OS ────────────────────────────────────────────────────────────────
 .vscode/
 .idea/
 .DS_Store
