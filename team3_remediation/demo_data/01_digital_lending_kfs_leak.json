@@ -1,0 +1,24 @@
+{
+  "impact_id": "DEMO-GAP-001",
+  "regulation_source": "RBI Guidelines on Digital Lending (2022) / Master Direction Updates 2025",
+  "clause_id": "Clause 4.2 & Section 6 (LSP Telemetry & Key Fact Statement Disclosures)",
+  "clause_text": "Regulated Entities shall ensure that no Lending Service Provider (LSP) stores borrower personal data or sends telemetry abroad. A standardized Key Fact Statement (KFS) including all-inclusive APR must be provided prior to loan agreement execution.",
+  "citations": [
+    "rbi:dld:2022#clause-4.2",
+    "rbi:dld:2025#sec-6",
+    "rbi:fpc:2024#kfs-apr"
+  ],
+  "nbfc_layer": "middle_layer",
+  "impacted_product": "Personal Loan Instant Cash (DLA)",
+  "impacted_journey": "Mobile App Onboarding & Loan Disbursal",
+  "impacted_vendor": "FinTechExpress Technologies Pvt Ltd (LSP Partner)",
+  "impacted_components": [
+    "consent_screen",
+    "kfs_generator_service",
+    "lsp_master_agreement"
+  ],
+  "gap_description": "FinTechExpress mobile app fails to display the Key Fact Statement (KFS) with annualized percentage rate (APR) before the customer signs, and diagnostic telemetry is transmitted to an AWS Oregon S3 bucket.",
+  "risk_severity": "HIGH",
+  "compliance_deadline": "2026-12-31",
+  "verification_confidence": 0.98
+}
