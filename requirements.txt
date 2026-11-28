@@ -3,3 +3,17 @@ uvicorn[standard]
 pydantic
 pytest
 httpx
+fastapi==0.115.12
+uvicorn[standard]==0.34.2
+celery[redis]==5.5.2
+SQLAlchemy==2.0.41
+psycopg[binary]==3.2.9
+httpx==0.28.1
+beautifulsoup4==4.13.4
+pymupdf==1.25.5
+pytesseract==0.3.13
+Pillow==11.2.1
+python-dateutil==2.9.0.post0
+pydantic>=2.7.0
+openai>=1.30.0
+

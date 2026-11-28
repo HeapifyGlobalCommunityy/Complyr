@@ -1,4 +1,7 @@
 # Virtual environment (large, and rebuilt from requirements)
+.env
+.env.*
+*.env
 .venv/
 venv/
 env/
@@ -16,6 +19,14 @@ __pycache__/
 .env.*
 *.pem
 *.key
+data/
+incoming/*.pdf
+.vscode/
+Complyr The Compliance Operating System for Indian NBFCs.pdf
+final_diff*.json
+diff-*.json
+*.sqlite
+*.db
 
 # Logs and local data
 *.log
