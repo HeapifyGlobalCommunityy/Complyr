@@ -102,25 +102,6 @@ The importer reads every row in the manifest from files inside `incoming/` and r
 
 
 ## Complyr — Remediation Agent & Human Review Gate
-
-
-## 📁 Directory Structure
-complyr/
-└── team3_remediation/
-    ├── schemas.py              # Pydantic V2 data contracts (all inputs & outputs)
-    ├── remediation_agent.py    # Core AI engine — policy redlines, tickets, vendor Qs, HTML dossier
-    ├── human_review.py         # Governance state machine, role routing & SHA-256 audit trail
-    ├── workflow_graph.py       # State machine with feedback loops
-    ├── api.py                  # FastAPI REST API
-    ├── run_remediation.py      # CLI demo runner
-    ├── interactive_review.py   # Interactive CLI for human review & sign-off
-    ├── test_remediation.py     # Automated pytest test suite
-    ├── batch_eval_runner.py    # Quality evaluator across all demo fixtures
-    └── demo_data/
-        ├── 01_digital_lending_kfs_leak.json         # RBI DLD 2022 — KFS APR & AWS data localization
-        ├── 02_video_kyc_vcip_spoof.json             # RBI KYC Section 18 — V-CIP GPS spoofing
-        └── 03_it_governance_disaster_recovery.json  # RBI IT Governance — DR in Singapore
-
         
 ## 🚀 Getting Started
 1. Install dependencies
