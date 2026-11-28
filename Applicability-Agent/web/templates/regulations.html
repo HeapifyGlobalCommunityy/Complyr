@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Regulatory Documents Library{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">Regulatory Documents Library</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Repository of Reserve Bank of India (RBI) notifications segmented into enforceable statutory clauses with applicability criteria.
+      </p>
+    </div>
+
+    <!-- Mode Filter Toggle -->
+    <div class="flex items-center gap-1.5 p-1 bg-white border border-slate-300 rounded-lg text-xs font-semibold">
+      <a href="{{ url_for('regulations') }}" class="px-2.5 py-1 rounded {% if not filter_mode %}bg-slate-900 text-white{% else %}text-slate-600 hover:text-slate-900{% endif %}">
+        All ({{ regulations|length }})
+      </a>
+      <a href="{{ url_for('regulations', mode='DEMO') }}" class="px-2.5 py-1 rounded {% if filter_mode == 'DEMO' %}bg-amber-600 text-white{% else %}text-amber-800 hover:bg-amber-50{% endif %}">
+        🧪 Demo Mode Only
+      </a>
+      <a href="{{ url_for('regulations', mode='LIVE') }}" class="px-2.5 py-1 rounded {% if filter_mode == 'LIVE' %}bg-emerald-600 text-white{% else %}text-emerald-800 hover:bg-emerald-50{% endif %}">
+        🟢 Live Ingested
+      </a>
+    </div>
+  </div>
+
+  <!-- Upload & Ingestion Accordion/Form Card -->
+  <div class="complyr-card p-6 space-y-4">
+    <div class="border-b border-slate-100 pb-2 flex items-center justify-between">
+      <div>
+        <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">+ Ingest Regulatory Document (PDF or Structured Text)</h2>
+        <p class="text-xs text-slate-500">Upload an RBI circular PDF for automated clause extraction or enter structured regulatory text.</p>
+      </div>
+      <span class="text-[11px] font-mono text-slate-400">PDF Text Stream Extractor Active</span>
+    </div>
+
+    <form method="POST" action="{{ url_for('regulations') }}" enctype="multipart/form-data" class="space-y-4 text-xs">
+      
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        
+        <div class="lg:col-span-2">
+          <label class="block font-bold text-slate-700 mb-1">Official Document Title *</label>
+          <input type="text" name="title" required placeholder="e.g. Master Direction — Digital Lending Directions, 2024" class="w-full border rounded p-2 border-slate-300 bg-white">
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">RBI Circular / Reference Number *</label>
+          <input type="text" name="circular_number" required placeholder="e.g. RBI/2024-25/112" class="w-full border rounded p-2 border-slate-300 bg-white font-mono">
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Document Ingestion Mode *</label>
+          <select name="is_demo_mode" class="w-full border rounded p-2 border-slate-300 bg-white font-bold">
+            <option value="1">🧪 DEMO MODE (Synthetic Test Framework)</option>
+            <option value="0">🟢 LIVE DOCUMENT MODE (Official RBI Publication)</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Publication Date</label>
+          <input type="date" name="publication_date" class="w-full border rounded p-2 border-slate-300 bg-white">
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Enforcement Effective Date</label>
+          <input type="date" name="effective_date" class="w-full border rounded p-2 border-slate-300 bg-white">
+        </div>
+
+        <div class="lg:col-span-2">
+          <label class="block font-bold text-slate-700 mb-1">Official RBI Source Web URL</label>
+          <input type="url" name="source_url" placeholder="https://www.rbi.org.in/Scripts/NotificationUser.aspx?..." class="w-full border rounded p-2 border-slate-300 bg-white font-mono">
+        </div>
+
+      </div>
+
+      <!-- File Upload or Raw Text -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+        
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Option A: Upload Official Regulatory PDF</label>
+          <input type="file" name="pdf_file" accept=".pdf" class="w-full border rounded p-1.5 border-slate-300 bg-white text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+          <span class="text-[10px] text-slate-400 mt-1 block">Extracts text streams and segments clauses automatically. Scanned image PDFs without OCR will be rejected.</span>
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Option B: Or Paste Regulatory Text / Clauses</label>
+          <textarea name="raw_text" rows="2" placeholder="Paste full regulatory circular text or clauses (Clause 1.1: ...)..." class="w-full border rounded p-2 border-slate-300 bg-white text-xs"></textarea>
+          <span class="text-[10px] text-slate-400 mt-1 block">Clauses prefixed with 'Clause X' or 'Section X' will be automatically parsed into discrete criteria.</span>
+        </div>
+
+      </div>
+
+      <div class="pt-2 flex justify-end">
+        <button type="submit" class="px-5 py-2.5 bg-brand-700 hover:bg-brand-800 text-white rounded-lg font-bold transition shadow-sm text-xs">
+          Ingest & Structure Regulatory Document
+        </button>
+      </div>
+
+    </form>
+  </div>
+
+  <!-- Documents List -->
+  <div class="space-y-4">
+    {% for reg in regulations %}
+    <div class="complyr-card p-6 space-y-4">
+      
+      <!-- Top Meta -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+        <div>
+          <div class="flex items-center gap-2 mb-1">
+            <span class="font-mono text-xs font-bold text-blue-700">{{ reg.circular_number }}</span>
+            {% if reg.is_demo_mode %}
+              <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-100 text-amber-800 border border-amber-300">
+                🧪 Synthetic Demo Data
+              </span>
+            {% else %}
+              <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-300">
+                🟢 Live RBI Ingestion
+              </span>
+            {% endif %}
+            <span class="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-bold">Version {{ reg.version }}</span>
+          </div>
+
+          <h2 class="text-base font-bold text-slate-900 leading-snug">{{ reg.title }}</h2>
+        </div>
+
+        <div class="text-right text-xs text-slate-500 flex-shrink-0">
+          <div>Published: <strong class="text-slate-800">{{ reg.publication_date }}</strong></div>
+          <div>Enforceable: <strong class="text-slate-800">{{ reg.effective_date }}</strong></div>
+        </div>
+      </div>
+
+      <!-- Summary & Scope -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+        <div class="md:col-span-2 bg-slate-50 p-3.5 rounded-lg border border-slate-200 text-slate-700 leading-relaxed">
+          <strong class="text-slate-900 block mb-1">Executive Summary:</strong>
+          {{ reg.summary }}
+        </div>
+
+        <div class="bg-blue-50/40 p-3.5 rounded-lg border border-blue-100 space-y-1.5">
+          <strong class="text-blue-900 block text-[11px] uppercase tracking-wider">Document Scope Constraints:</strong>
+          {% if reg.document_scope_criteria.target_layers %}
+            <div><span class="text-slate-500">Layers:</span> <strong>{{ reg.document_scope_criteria.target_layers|join(', ') }}</strong></div>
+          {% endif %}
+          {% if reg.document_scope_criteria.deposit_status %}
+            <div><span class="text-slate-500">Deposit:</span> <strong>{{ reg.document_scope_criteria.deposit_status }}</strong></div>
+          {% endif %}
+          {% if reg.document_scope_criteria.min_asset_size_cr %}
+            <div><span class="text-slate-500">Min Asset Size:</span> <strong>₹{{ reg.document_scope_criteria.min_asset_size_cr }} Cr</strong></div>
+          {% endif %}
+          {% if reg.document_scope_criteria.requires_digital_lending %}
+            <div><span class="text-slate-500">Digital Lending:</span> <strong class="text-emerald-700">Mandatory</strong></div>
+          {% endif %}
+          <div class="text-[11px] text-slate-500 pt-1 border-t border-blue-200/50">
+            <span>Structured Clauses: <strong class="text-blue-900">{{ reg.clauses|length }} Clauses</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
+        <div>
+          {% if reg.source_url %}
+          <a href="{{ reg.source_url }}" target="_blank" class="text-blue-700 hover:underline font-mono text-[11px]">
+            {{ reg.source_url|truncate(50) }} ↗
+          </a>
+          {% else %}
+          <span class="text-slate-400 text-[11px]">No official external URL supplied</span>
+          {% endif %}
+        </div>
+
+        <div class="flex items-center gap-2">
+          <a href="{{ url_for('regulation_detail', reg_id=reg.id) }}" class="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded text-xs font-semibold transition">
+            Inspect All Clauses ({{ reg.clauses|length }}) →
+          </a>
+          <a href="{{ url_for('assess', regulation_id=reg.id) }}" class="px-4 py-1.5 bg-brand-700 hover:bg-brand-800 text-white rounded text-xs font-bold transition shadow-sm">
+            Check Applicability →
+          </a>
+        </div>
+      </div>
+
+    </div>
+    {% endfor %}
+  </div>
+
+</div>
+{% endblock %}

@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+
+{% block title %}Compliance Audit Report — {{ assessment.assessment_id }}{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto space-y-6">
+
+  <!-- Action Bar (Hidden in Print) -->
+  <div class="flex items-center justify-between no-print complyr-card p-4">
+    <div class="flex items-center space-x-3">
+      <a href="{{ url_for('audit_view') }}" class="text-xs font-bold text-slate-600 hover:text-slate-900">
+        ← Back to Audit Log
+      </a>
+      <span class="text-slate-300">|</span>
+      <span class="text-xs text-slate-500 font-mono">Assessment ID: {{ assessment.assessment_id }}</span>
+    </div>
+    
+    <div class="flex items-center space-x-3">
+      <button onclick="window.print()" class="px-4 py-2 bg-brand-700 hover:bg-brand-800 text-white font-bold text-xs rounded-lg shadow-sm flex items-center gap-1.5 transition">
+        <span>🖨️</span> Print / Save as PDF
+      </button>
+    </div>
+  </div>
+
+  <!-- Formal Compliance Report Document Card -->
+  <div class="bg-white rounded-2xl border border-slate-300 shadow-md p-8 sm:p-12 space-y-8 print:border-none print:shadow-none print:p-0">
+    
+    <!-- Report Letterhead / Header -->
+    <div class="border-b-2 border-slate-900 pb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+      <div>
+        <div class="text-2xl font-black text-slate-900 tracking-tight">COMPLYR REGULATORY AUDIT REPORT</div>
+        <div class="text-xs font-bold uppercase tracking-widest text-slate-500 mt-1">
+          RESERVE BANK OF INDIA (RBI) SCALE-BASED REGULATORY COMPLIANCE VERIFICATION
+        </div>
+      </div>
+      <div class="text-right text-xs text-slate-600">
+        <div><strong>Assessment ID:</strong> <span class="font-mono">{{ assessment.assessment_id }}</span></div>
+        <div><strong>Generated At:</strong> {{ assessment.assessed_at[:19] }} UTC</div>
+        <div><strong>Status:</strong> <span class="font-bold text-emerald-700">VERIFIED AUDIT RECORD</span></div>
+      </div>
+    </div>
+
+    <!-- Entity & Regulatory Target Grid -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 bg-slate-50 p-6 rounded-xl border border-slate-200">
+      
+      <div class="space-y-1.5 text-xs">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Target Regulated Entity</div>
+        <div class="text-base font-black text-slate-900">{{ assessment.nbfc_name }}</div>
+        <div><span class="text-slate-500">SBR Layer:</span> <strong>{{ assessment.nbfc_layer or 'Not Specified' }}</strong></div>
+        <div><span class="text-slate-500">Asset Size:</span> <strong>₹{{ assessment.nbfc_asset_size_cr or 'Unknown' }} Crores</strong></div>
+        <div><span class="text-slate-500">Entity ID:</span> <span class="font-mono text-slate-600">{{ assessment.nbfc_id }}</span></div>
+      </div>
+
+      <div class="space-y-1.5 text-xs">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Evaluated RBI Regulation</div>
+        <div class="text-base font-black text-slate-900">{{ assessment.regulation_title }}</div>
+        <div><span class="text-slate-500">Circular No:</span> <strong>{{ assessment.circular_number }}</strong></div>
+        <div><span class="text-slate-500">Regulation ID:</span> <span class="font-mono text-slate-600">{{ assessment.regulation_id }}</span></div>
+        <div>
+          <span class="text-slate-500">Data Source:</span>
+          {% if assessment.is_sample_data %}
+            <span class="text-amber-700 font-bold">Demonstration RBI Structure</span>
+          {% else %}
+            <span class="text-emerald-700 font-bold">Verified RBI Gazette</span>
+          {% endif %}
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Section 1: Applicability Assessment Determination -->
+    <div class="space-y-3">
+      <h3 class="text-sm font-bold uppercase tracking-wider text-slate-900 border-b border-slate-200 pb-2">
+        1. Applicability Assessment Determination
+      </h3>
+      
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="p-4 rounded-xl border {% if assessment.applicability.status == 'APPLICABLE' %}bg-emerald-50 border-emerald-200{% elif assessment.applicability.status == 'NOT_APPLICABLE' %}bg-slate-50 border-slate-200{% else %}bg-amber-50 border-amber-200{% endif %}">
+          <div class="text-[10px] uppercase font-bold text-slate-500">Applicability Status</div>
+          <div class="text-lg font-black mt-1 {% if assessment.applicability.status == 'APPLICABLE' %}text-emerald-800{% elif assessment.applicability.status == 'NOT_APPLICABLE' %}text-slate-700{% else %}text-amber-800{% endif %}">
+            {{ assessment.applicability.status }}
+          </div>
+        </div>
+
+        <div class="p-4 rounded-xl border bg-slate-50 border-slate-200">
+          <div class="text-[10px] uppercase font-bold text-slate-500">Decision Confidence</div>
+          <div class="text-lg font-black text-slate-900 mt-1">
+            {{ (assessment.applicability.confidence_score * 100)|round }}%
+            <span class="text-xs font-normal text-slate-500">({{ assessment.applicability.confidence_level }})</span>
+          </div>
+        </div>
+
+        <div class="p-4 rounded-xl border bg-slate-50 border-slate-200">
+          <div class="text-[10px] uppercase font-bold text-slate-500">Enforceable Clauses Matched</div>
+          <div class="text-lg font-black text-blue-900 mt-1">
+            {{ assessment.applicability.applicable_clause_ids|length }} Clauses
+          </div>
+        </div>
+      </div>
+
+      <div class="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
+        <div><strong>Primary Applicability Reason:</strong> {{ assessment.applicability.primary_reason }}</div>
+        {% if assessment.applicability.detailed_reasons %}
+        <ul class="list-disc list-inside text-slate-600 space-y-1">
+          {% for r in assessment.applicability.detailed_reasons %}
+          <li>{{ r }}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Section 2: Business Impact Analysis Summary -->
+    <div class="space-y-3">
+      <h3 class="text-sm font-bold uppercase tracking-wider text-slate-900 border-b border-slate-200 pb-2">
+        2. Business Impact Analysis Summary
+      </h3>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="p-4 rounded-xl border bg-slate-50 border-slate-200">
+          <div class="text-[10px] uppercase font-bold text-slate-500">Overall Operational Severity</div>
+          <div class="text-lg font-black mt-1 {% if assessment.impact.overall_severity == 'HIGH' %}text-red-700{% elif assessment.impact.overall_severity == 'MEDIUM' %}text-amber-700{% else %}text-emerald-700{% endif %}">
+            {{ assessment.impact.overall_severity }} SEVERITY
+          </div>
+        </div>
+
+        <div class="p-4 rounded-xl border bg-slate-50 border-slate-200">
+          <div class="text-[10px] uppercase font-bold text-slate-500">Total Discrete Impact Items</div>
+          <div class="text-lg font-black text-slate-900 mt-1">
+            {{ assessment.impact.total_impacts_count }} Operational Items
+          </div>
+        </div>
+      </div>
+
+      <p class="text-xs text-slate-700 bg-slate-50 p-4 rounded-xl border border-slate-200 leading-relaxed">
+        <strong>Executive Summary:</strong> {{ assessment.impact.executive_summary }}
+      </p>
+    </div>
+
+    <!-- Section 3: Clause-to-Impact Traceability Matrix -->
+    <div class="space-y-3 page-break">
+      <h3 class="text-sm font-bold uppercase tracking-wider text-slate-900 border-b border-slate-200 pb-2">
+        3. Regulatory Clause-to-Impact Traceability Matrix
+      </h3>
+
+      {% if assessment.traceability_chain %}
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs border border-slate-300">
+          <thead class="bg-slate-100 font-bold border-b border-slate-300">
+            <tr>
+              <th class="p-2.5 border-r border-slate-300 w-1/4">Clause Citation</th>
+              <th class="p-2.5 border-r border-slate-300 w-1/4">Business Area & Severity</th>
+              <th class="p-2.5 border-r border-slate-300 w-1/4">Operational Explanation</th>
+              <th class="p-2.5 w-1/4">Required Remediation Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-300">
+            {% for item in assessment.traceability_chain %}
+            <tr>
+              <td class="p-2.5 border-r border-slate-300 align-top space-y-1">
+                <span class="font-bold text-slate-900 block">{{ item.clause_number }}</span>
+                <span class="text-[11px] font-semibold text-slate-700 block">{{ item.clause_heading }}</span>
+                <div class="text-[10px] text-slate-600 font-mono bg-slate-50 p-1.5 rounded border border-slate-200">
+                  "{{ item.clause_source_text }}"
+                </div>
+              </td>
+              <td class="p-2.5 border-r border-slate-300 align-top space-y-1">
+                <span class="font-bold text-slate-900 block">{{ item.business_area }}</span>
+                <span class="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded border
+                  {% if item.severity == 'HIGH' %}bg-red-50 text-red-800 border-red-200{% elif item.severity == 'MEDIUM' %}bg-amber-50 text-amber-800 border-amber-200{% else %}bg-green-50 text-green-800 border-green-200{% endif %}">
+                  {{ item.severity }}
+                </span>
+              </td>
+              <td class="p-2.5 border-r border-slate-300 align-top text-[11px] text-slate-700">
+                {{ item.impact_explanation }}
+              </td>
+              <td class="p-2.5 align-top">
+                <ul class="text-[11px] space-y-1 text-slate-800">
+                  {% for act in item.recommended_actions %}
+                  <li>• {{ act }}</li>
+                  {% endfor %}
+                </ul>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="text-xs text-slate-500 italic p-4 bg-slate-50 rounded-xl border border-slate-200">
+        No operational impacts identified. Regulation is either Not Applicable or does not trigger actionable changes for this entity.
+      </p>
+      {% endif %}
+    </div>
+
+    <!-- Sign-off & Audit Signature Block -->
+    <div class="pt-8 border-t-2 border-slate-900 grid grid-cols-2 gap-8 text-xs">
+      <div class="space-y-4">
+        <div><strong>Evaluated By:</strong> Complyr Regulatory Compliance Operating System</div>
+        <div class="h-12 border-b border-dashed border-slate-400"></div>
+        <div class="text-slate-500">System Signature / Hash Verification</div>
+      </div>
+      <div class="space-y-4">
+        <div><strong>Compliance Officer Sign-Off:</strong></div>
+        <div class="h-12 border-b border-dashed border-slate-400"></div>
+        <div class="text-slate-500">Chief Compliance Officer (CCO) / Legal Counsel</div>
+      </div>
+    </div>
+
+  </div>
+
+</div>
+{% endblock %}

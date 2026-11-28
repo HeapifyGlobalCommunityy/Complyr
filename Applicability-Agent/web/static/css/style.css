@@ -1,0 +1,198 @@
+/* =========================================================================
+   COMPLYR — Enterprise Compliance Operating System Stylesheet
+   ========================================================================= */
+
+:root {
+  --sidebar-bg: #0f172a; /* Slate 900 */
+  --sidebar-text: #94a3b8; /* Slate 400 */
+  --sidebar-active-bg: #1e293b; /* Slate 800 */
+  --sidebar-active-text: #ffffff;
+  
+  --brand-primary: #1d4ed8; /* Blue 700 */
+  --brand-primary-hover: #1e40af;
+  
+  --bg-app: #f8fafc; /* Slate 50 */
+  --card-bg: #ffffff;
+  --border-subtle: #e2e8f0; /* Slate 200 */
+  
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  
+  /* Status Color Tokens */
+  --status-app-bg: #ecfdf5;
+  --status-app-text: #065f46;
+  --status-app-border: #a7f3d0;
+
+  --status-not-bg: #f1f5f9;
+  --status-not-text: #475569;
+  --status-not-border: #cbd5e1;
+
+  --status-rev-bg: #fffbeb;
+  --status-rev-text: #92400e;
+  --status-rev-border: #fde68a;
+
+  --sev-high-bg: #fef2f2;
+  --sev-high-text: #991b1b;
+  --sev-high-border: #fecaca;
+  
+  --sev-med-bg: #fff7ed;
+  --sev-med-text: #9a3412;
+  --sev-med-border: #fed7aa;
+
+  --sev-low-bg: #f0fdf4;
+  --sev-low-text: #166534;
+  --sev-low-border: #bbf7d0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", Helvetica, Arial, sans-serif;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Sidebar Styles */
+.sidebar {
+  width: 260px;
+  background-color: var(--sidebar-bg);
+  color: var(--sidebar-text);
+}
+
+.sidebar-nav-item {
+  display: flex;
+  align-items: center;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--sidebar-text);
+  transition: all 0.15s ease;
+  margin-bottom: 0.2rem;
+  text-decoration: none;
+}
+
+.sidebar-nav-item:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.sidebar-nav-item.active {
+  background-color: var(--sidebar-active-bg);
+  color: #ffffff;
+  font-weight: 600;
+  border-left: 3px solid #3b82f6;
+}
+
+.nav-section-title {
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.075em;
+  color: #64748b;
+  padding: 0.75rem 0.85rem 0.35rem 0.85rem;
+}
+
+/* Card Styling */
+.complyr-card {
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
+  transition: box-shadow 0.15s ease;
+}
+
+.complyr-card:hover {
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -1px rgba(0, 0, 0, 0.04);
+}
+
+/* Status Badges */
+.badge-applicable {
+  background-color: var(--status-app-bg);
+  color: var(--status-app-text);
+  border: 1px solid var(--status-app-border);
+}
+
+.badge-not-applicable {
+  background-color: var(--status-not-bg);
+  color: var(--status-not-text);
+  border: 1px solid var(--status-not-border);
+}
+
+.badge-needs-review {
+  background-color: var(--status-rev-bg);
+  color: var(--status-rev-text);
+  border: 1px solid var(--status-rev-border);
+}
+
+.badge-sev-high {
+  background-color: var(--sev-high-bg);
+  color: var(--sev-high-text);
+  border: 1px solid var(--sev-high-border);
+}
+
+.badge-sev-med {
+  background-color: var(--sev-med-bg);
+  color: var(--sev-med-text);
+  border: 1px solid var(--sev-med-border);
+}
+
+.badge-sev-low {
+  background-color: var(--sev-low-bg);
+  color: var(--sev-low-text);
+  border: 1px solid var(--sev-low-border);
+}
+
+/* Simulated Integration Pill */
+.integration-simulated-pill {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px dashed #94a3b8;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.15rem 0.5rem;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.integration-core-pill {
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.15rem 0.5rem;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+/* Print Styles */
+@media print {
+  .no-print, .sidebar, header, nav {
+    display: none !important;
+  }
+  main {
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+  body {
+    background-color: #ffffff;
+    font-size: 11pt;
+    color: #000;
+  }
+  .page-break {
+    page-break-before: always;
+  }
+  .complyr-card {
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+}

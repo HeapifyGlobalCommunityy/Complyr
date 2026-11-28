@@ -1,0 +1,266 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Executive Compliance Overview{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Welcome / Platform Banner -->
+  <div class="bg-gradient-to-r from-slate-900 via-slate-800 to-blue-950 rounded-2xl p-6 sm:p-8 text-white shadow-md border border-slate-800">
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div class="max-w-3xl space-y-2">
+        <div class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/20 text-blue-300 border border-blue-400/30">
+          The Compliance Operating System for Indian NBFCs
+        </div>
+        <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white">
+          Regulatory Compliance Command Centre
+        </h1>
+        <p class="text-slate-300 text-xs sm:text-sm leading-relaxed">
+          Unified platform orchestrating end-to-end regulatory compliance for RBI Scale-Based Regulated Entities (SBR). Connects regulatory ingestion, applicability evaluation, operational impact analysis, evidentiary verification, and remediation tracking.
+        </p>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-2.5 flex-shrink-0">
+        <a href="{{ url_for('workflow_view') }}" class="inline-flex items-center justify-center px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-lg shadow-sm transition">
+          ⚡ Run End-to-End Workflow →
+        </a>
+        <a href="{{ url_for('intelligence_view') }}" class="inline-flex items-center justify-center px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs rounded-lg border border-slate-700 transition">
+          View Regulatory Feed
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Enterprise KPI Metrics (6 Metrics from Requirements) -->
+  <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
+    
+    <!-- 1. Total Regulatory Updates -->
+    <div class="complyr-card p-4">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Regulatory Updates</div>
+      <div class="mt-2 text-2xl font-black text-slate-900">{{ stats.total_updates }}</div>
+      <div class="mt-1 text-[10px] text-slate-400">RBI Master Directions</div>
+    </div>
+
+    <!-- 2. Applicable Regulations -->
+    <div class="complyr-card p-4">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Applicable Rules</div>
+      <div class="mt-2 text-2xl font-black text-emerald-600">{{ stats.applicable_regulations }}</div>
+      <div class="mt-1 text-[10px] text-slate-400">Entity Scope Matched</div>
+    </div>
+
+    <!-- 3. Total Assessments Conducted -->
+    <div class="complyr-card p-4">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Assessments</div>
+      <div class="mt-2 text-2xl font-black text-blue-700">{{ stats.total_assessments }}</div>
+      <div class="mt-1 text-[10px] text-slate-400">Full Audit Trail Saved</div>
+    </div>
+
+    <!-- 4. High-Priority Impacts -->
+    <div class="complyr-card p-4">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">High-Priority Impacts</div>
+      <div class="mt-2 text-2xl font-black text-red-600">{{ stats.high_priority_impacts }}</div>
+      <div class="mt-1 text-[10px] text-slate-400">Urgent Operational Items</div>
+    </div>
+
+    <!-- 5. Pending Remediation Tasks -->
+    <div class="complyr-card p-4">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Remediation Tasks</div>
+      <div class="mt-2 text-2xl font-black text-amber-600">{{ stats.pending_remediation }}</div>
+      <div class="mt-1 text-[10px] text-slate-400">Assigned across Depts</div>
+    </div>
+
+    <!-- 6. Items Requiring Human Review -->
+    <div class="complyr-card p-4">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Human Reviews</div>
+      <div class="mt-2 text-2xl font-black text-purple-600">{{ stats.pending_reviews }}</div>
+      <div class="mt-1 text-[10px] text-slate-400">CCO Sign-off Queue</div>
+    </div>
+
+  </div>
+
+  <!-- Connected Workflow Pipeline Progress Tracker -->
+  <div class="complyr-card p-6">
+    <div class="flex items-center justify-between mb-4">
+      <div>
+        <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">Unified Platform Workflow Pipeline</h2>
+        <p class="text-xs text-slate-500 mt-0.5">8 seamlessly connected compliance stages operating behind the scenes</p>
+      </div>
+      <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+        System Fully Connected
+      </span>
+    </div>
+
+    <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-2 text-center text-xs">
+      
+      <a href="{{ url_for('intelligence_view') }}" class="p-2.5 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-lg transition block">
+        <div class="w-6 h-6 rounded-full bg-slate-200 text-slate-700 font-bold mx-auto flex items-center justify-center text-[10px] mb-1.5">1</div>
+        <div class="font-bold text-slate-800 text-[11px]">Ingestion</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">RBI Releases</div>
+      </a>
+
+      <a href="{{ url_for('intelligence_view') }}" class="p-2.5 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-lg transition block">
+        <div class="w-6 h-6 rounded-full bg-slate-200 text-slate-700 font-bold mx-auto flex items-center justify-center text-[10px] mb-1.5">2</div>
+        <div class="font-bold text-slate-800 text-[11px]">Detection</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">Clause Delta</div>
+      </a>
+
+      <a href="{{ url_for('applicability_view') }}" class="p-2.5 bg-blue-50 border border-blue-200 rounded-lg transition block">
+        <div class="w-6 h-6 rounded-full bg-blue-600 text-white font-bold mx-auto flex items-center justify-center text-[10px] mb-1.5">3</div>
+        <div class="font-bold text-blue-900 text-[11px]">Applicability</div>
+        <div class="text-[10px] text-blue-700 mt-0.5">Core Module</div>
+      </a>
+
+      <a href="{{ url_for('impact_view') }}" class="p-2.5 bg-purple-50 border border-purple-200 rounded-lg transition block">
+        <div class="w-6 h-6 rounded-full bg-purple-600 text-white font-bold mx-auto flex items-center justify-center text-[10px] mb-1.5">4</div>
+        <div class="font-bold text-purple-900 text-[11px]">Impact Analysis</div>
+        <div class="text-[10px] text-purple-700 mt-0.5">7 Dimensions</div>
+      </a>
+
+      <a href="{{ url_for('verification_view') }}" class="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg transition block">
+        <div class="w-6 h-6 rounded-full bg-emerald-600 text-white font-bold mx-auto flex items-center justify-center text-[10px] mb-1.5">5</div>
+        <div class="font-bold text-emerald-900 text-[11px]">Verification</div>
+        <div class="text-[10px] text-emerald-700 mt-0.5">Evidence Audit</div>
+      </a>
+
+      <a href="{{ url_for('remediation_view') }}" class="p-2.5 bg-amber-50 border border-amber-200 rounded-lg transition block">
+        <div class="w-6 h-6 rounded-full bg-amber-600 text-white font-bold mx-auto flex items-center justify-center text-[10px] mb-1.5">6</div>
+        <div class="font-bold text-amber-900 text-[11px]">Remediation</div>
+        <div class="text-[10px] text-amber-700 mt-0.5">Dept Tasks</div>
+      </a>
+
+      <a href="{{ url_for('audit_view') }}" class="p-2.5 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-lg transition block">
+        <div class="w-6 h-6 rounded-full bg-slate-200 text-slate-700 font-bold mx-auto flex items-center justify-center text-[10px] mb-1.5">7</div>
+        <div class="font-bold text-slate-800 text-[11px]">Audit Trail</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">Evidence Matrix</div>
+      </a>
+
+      <a href="{{ url_for('reviews_view') }}" class="p-2.5 bg-indigo-50 border border-indigo-200 rounded-lg transition block">
+        <div class="w-6 h-6 rounded-full bg-indigo-600 text-white font-bold mx-auto flex items-center justify-center text-[10px] mb-1.5">8</div>
+        <div class="font-bold text-indigo-900 text-[11px]">Approvals</div>
+        <div class="text-[10px] text-indigo-700 mt-0.5">Sign-off Queue</div>
+      </a>
+
+    </div>
+  </div>
+
+  <!-- Two-Column Operational Section: Recent Assessments + Urgent Remediation -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+    <!-- Recent Compliance Assessments Table (2 Columns) -->
+    <div class="lg:col-span-2 complyr-card p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">Recent Compliance Assessments</h2>
+          <p class="text-xs text-slate-500">Live feed of applicability & impact evaluations</p>
+        </div>
+        <a href="{{ url_for('audit_view') }}" class="text-xs font-bold text-blue-700 hover:text-blue-900">
+          Full Audit Log →
+        </a>
+      </div>
+
+      {% if recent_assessments %}
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+            <tr>
+              <th class="py-2.5 px-3">Entity Name</th>
+              <th class="py-2.5 px-3">RBI Regulation</th>
+              <th class="py-2.5 px-3">Applicability</th>
+              <th class="py-2.5 px-3">Impact Severity</th>
+              <th class="py-2.5 px-3 text-right">Report</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for item in recent_assessments %}
+            <tr class="hover:bg-slate-50/70 transition">
+              <td class="py-3 px-3 font-semibold text-slate-900">
+                {{ item.nbfc_name }}
+                <span class="block text-[10px] text-slate-400 font-normal">{{ item.nbfc_layer or 'Layer Unspecified' }}</span>
+              </td>
+              <td class="py-3 px-3 text-slate-700 max-w-[220px] truncate" title="{{ item.regulation_title }}">
+                {{ item.regulation_title }}
+              </td>
+              <td class="py-3 px-3">
+                {% if item.applicability.status == 'APPLICABLE' %}
+                  <span class="inline-block px-2 py-0.5 rounded text-[11px] font-bold badge-applicable">Applicable</span>
+                {% elif item.applicability.status == 'NOT_APPLICABLE' %}
+                  <span class="inline-block px-2 py-0.5 rounded text-[11px] font-bold badge-not-applicable">Not Applicable</span>
+                {% else %}
+                  <span class="inline-block px-2 py-0.5 rounded text-[11px] font-bold badge-needs-review">Human Review</span>
+                {% endif %}
+              </td>
+              <td class="py-3 px-3">
+                {% if item.impact.overall_severity == 'HIGH' %}
+                  <span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold badge-sev-high">HIGH</span>
+                {% elif item.impact.overall_severity == 'MEDIUM' %}
+                  <span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold badge-sev-med">MEDIUM</span>
+                {% elif item.impact.overall_severity == 'LOW' %}
+                  <span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold badge-sev-low">LOW</span>
+                {% else %}
+                  <span class="inline-block px-2 py-0.5 rounded text-[10px] font-semibold text-slate-400">NONE</span>
+                {% endif %}
+              </td>
+              <td class="py-3 px-3 text-right">
+                <a href="{{ url_for('report_view', assessment_id=item.assessment_id) }}" class="text-blue-600 hover:text-blue-800 font-bold">
+                  Report →
+                </a>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="text-center py-8 text-slate-400 text-xs">
+        No assessments conducted yet. Run a workflow to populate the audit record.
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- Urgent Remediation Tasks (1 Column) -->
+    <div class="complyr-card p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">Remediation Centre</h2>
+          <p class="text-xs text-slate-500">Urgent operational action items</p>
+        </div>
+        <a href="{{ url_for('remediation_view') }}" class="text-xs font-bold text-blue-700 hover:text-blue-900">
+          View All →
+        </a>
+      </div>
+
+      {% if urgent_tasks %}
+      <div class="space-y-2.5">
+        {% for task in urgent_tasks %}
+        <div class="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-slate-900">{{ task.department.value }}</span>
+            <span class="px-1.5 py-0.2 rounded text-[10px] font-bold {% if task.priority == 'CRITICAL' %}badge-sev-high{% else %}badge-sev-med{% endif %}">
+              {{ task.priority.value }}
+            </span>
+          </div>
+          <p class="text-slate-700 text-[11px] font-medium leading-snug">{{ task.title }}</p>
+          <div class="flex items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-slate-200">
+            <span>Due: <strong class="text-slate-800">{{ task.due_date }}</strong></span>
+            <span class="font-mono text-slate-400">{{ task.source_clause_number }}</span>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="text-center py-6 text-slate-400 text-xs">
+        No active remediation tasks. Run an assessment to generate action items.
+      </div>
+      {% endif %}
+
+      <div class="pt-2">
+        <a href="{{ url_for('remediation_view') }}" class="block text-center py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded text-xs font-bold transition">
+          Open Remediation Board
+        </a>
+      </div>
+    </div>
+
+  </div>
+
+</div>
+{% endblock %}

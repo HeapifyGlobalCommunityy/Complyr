@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Compare Assessments{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Header -->
+  <div class="flex items-center justify-between">
+    <div>
+      <div class="flex items-center gap-2 mb-1">
+        <a href="{{ url_for('history_view') }}" class="text-xs font-bold text-slate-500 hover:text-slate-800">← Back to History</a>
+      </div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">Assessment Comparison Tool</h1>
+      <p class="text-xs text-slate-500 mt-0.5">
+        Compare applicability decisions side-by-side across different company profile versions or updated regulatory circulars.
+      </p>
+    </div>
+  </div>
+
+  <!-- Selector Bar -->
+  <div class="complyr-card p-4">
+    <form method="GET" action="{{ url_for('compare_assessments') }}" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+      
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">Select Assessment A (Baseline)</label>
+        <select name="id1" onchange="this.form.submit()" class="w-full border border-slate-300 rounded p-2 bg-white font-mono">
+          {% for a in assessments %}
+          <option value="{{ a.assessment_id }}" {% if a1 and a1.assessment_id == a.assessment_id %}selected{% endif %}>
+            {{ a.assessment_id }} — {{ a.company_name }} (v{{ a.company_version }}) vs {{ a.circular_number }} (v{{ a.regulation_version }}) [{{ a.status }}]
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">Select Assessment B (Comparison / Newer)</label>
+        <select name="id2" onchange="this.form.submit()" class="w-full border border-slate-300 rounded p-2 bg-white font-mono">
+          {% for a in assessments %}
+          <option value="{{ a.assessment_id }}" {% if a2 and a2.assessment_id == a.assessment_id %}selected{% endif %}>
+            {{ a.assessment_id }} — {{ a.company_name }} (v{{ a.company_version }}) vs {{ a.circular_number }} (v{{ a.regulation_version }}) [{{ a.status }}]
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+
+    </form>
+  </div>
+
+  {% if a1 and a2 %}
+  <!-- Comparison Grid -->
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+    
+    <!-- Assessment A -->
+    <div class="complyr-card p-6 space-y-4 border-t-4 border-t-slate-800">
+      <div class="border-b border-slate-100 pb-3">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Assessment A (Baseline)</span>
+        <h2 class="text-base font-black text-slate-900 mt-0.5">{{ a1.company_name }}</h2>
+        <span class="text-xs text-slate-500">{{ a1.regulation_title }}</span>
+      </div>
+
+      <div class="p-3 bg-slate-50 rounded-lg space-y-1.5 border border-slate-200">
+        <div class="flex justify-between">
+          <span class="text-slate-400">Assessment ID:</span>
+          <span class="font-mono font-bold">{{ a1.assessment_id }}</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Company Version:</span>
+          <span class="font-bold">v{{ a1.company_version }}</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Regulation Version:</span>
+          <span class="font-bold">v{{ a1.regulation_version }}</span>
+        </div>
+        <div class="flex justify-between items-center pt-1 border-t border-slate-200">
+          <span class="text-slate-400">Determination:</span>
+          <span class="px-2 py-0.5 rounded text-[11px] font-bold
+            {% if a1.status == 'APPLICABLE' %}badge-applicable{% elif a1.status == 'NOT_APPLICABLE' %}badge-not-applicable{% else %}badge-needs-review{% endif %}">
+            {{ a1.status }}
+          </span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Confidence:</span>
+          <span class="font-bold">{{ (a1.confidence_score * 100)|round }}% ({{ a1.confidence_level }})</span>
+        </div>
+      </div>
+
+      <div class="space-y-1">
+        <span class="font-bold text-slate-800 block">Decision Summary:</span>
+        <p class="text-slate-600 bg-slate-50 p-2.5 rounded border border-slate-200">{{ a1.short_summary }}</p>
+      </div>
+
+      <div class="space-y-1">
+        <span class="font-bold text-slate-800 block">Conditions Satisfied ({{ a1.conditions_satisfied|length }}):</span>
+        <ul class="space-y-0.5 text-slate-600">
+          {% for sat in a1.conditions_satisfied %}
+          <li>• {{ sat }}</li>
+          {% else %}
+          <li class="italic text-slate-400">None</li>
+          {% endfor %}
+        </ul>
+      </div>
+
+      <div class="space-y-1">
+        <span class="font-bold text-slate-800 block">Applicable Clauses ({{ a1.supporting_clauses|length }}):</span>
+        <div class="space-y-1">
+          {% for sc in a1.supporting_clauses %}
+          <div class="p-1.5 bg-slate-50 rounded border border-slate-200 text-[11px]">
+            <strong>{{ sc.clause_number }}</strong>: {{ sc.heading }}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Assessment B -->
+    <div class="complyr-card p-6 space-y-4 border-t-4 border-t-blue-600">
+      <div class="border-b border-slate-100 pb-3">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-blue-700 block">Assessment B (Comparison)</span>
+        <h2 class="text-base font-black text-slate-900 mt-0.5">{{ a2.company_name }}</h2>
+        <span class="text-xs text-slate-500">{{ a2.regulation_title }}</span>
+      </div>
+
+      <div class="p-3 bg-slate-50 rounded-lg space-y-1.5 border border-slate-200">
+        <div class="flex justify-between">
+          <span class="text-slate-400">Assessment ID:</span>
+          <span class="font-mono font-bold">{{ a2.assessment_id }}</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Company Version:</span>
+          <span class="font-bold {% if a2.company_version != a1.company_version %}text-blue-700{% endif %}">v{{ a2.company_version }}</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Regulation Version:</span>
+          <span class="font-bold {% if a2.regulation_version != a1.regulation_version %}text-blue-700{% endif %}">v{{ a2.regulation_version }}</span>
+        </div>
+        <div class="flex justify-between items-center pt-1 border-t border-slate-200">
+          <span class="text-slate-400">Determination:</span>
+          <span class="px-2 py-0.5 rounded text-[11px] font-bold
+            {% if a2.status == 'APPLICABLE' %}badge-applicable{% elif a2.status == 'NOT_APPLICABLE' %}badge-not-applicable{% else %}badge-needs-review{% endif %}">
+            {{ a2.status }}
+          </span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Confidence:</span>
+          <span class="font-bold">{{ (a2.confidence_score * 100)|round }}% ({{ a2.confidence_level }})</span>
+        </div>
+      </div>
+
+      <div class="space-y-1">
+        <span class="font-bold text-slate-800 block">Decision Summary:</span>
+        <p class="text-slate-600 bg-slate-50 p-2.5 rounded border border-slate-200">{{ a2.short_summary }}</p>
+      </div>
+
+      <div class="space-y-1">
+        <span class="font-bold text-slate-800 block">Conditions Satisfied ({{ a2.conditions_satisfied|length }}):</span>
+        <ul class="space-y-0.5 text-slate-600">
+          {% for sat in a2.conditions_satisfied %}
+          <li>• {{ sat }}</li>
+          {% else %}
+          <li class="italic text-slate-400">None</li>
+          {% endfor %}
+        </ul>
+      </div>
+
+      <div class="space-y-1">
+        <span class="font-bold text-slate-800 block">Applicable Clauses ({{ a2.supporting_clauses|length }}):</span>
+        <div class="space-y-1">
+          {% for sc in a2.supporting_clauses %}
+          <div class="p-1.5 bg-slate-50 rounded border border-slate-200 text-[11px]">
+            <strong>{{ sc.clause_number }}</strong>: {{ sc.heading }}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

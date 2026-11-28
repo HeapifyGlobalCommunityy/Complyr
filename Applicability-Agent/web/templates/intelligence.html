@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Regulatory Intelligence & Change Detection{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">Regulatory Intelligence & Change Detection</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Continuous ingestion of Reserve Bank of India (RBI) notifications, master directions, and regulatory circulars.
+      </p>
+    </div>
+    
+    <div class="flex items-center gap-2">
+      <span class="integration-simulated-pill">Team 1 Ingestion Interface Ready</span>
+    </div>
+  </div>
+
+  <!-- Feed Cards -->
+  <div class="space-y-4">
+    {% for upd in updates %}
+    <div class="complyr-card p-6 space-y-4">
+      
+      <!-- Top Meta -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+        <div>
+          <div class="flex items-center gap-2 mb-1">
+            <span class="font-mono text-xs font-bold text-blue-700">{{ upd.circular_number }}</span>
+            <span class="text-[10px] px-2 py-0.5 rounded font-bold uppercase
+              {% if upd.change_type == 'DRAFT_CONSULTATION' %}bg-amber-100 text-amber-800{% else %}bg-blue-100 text-blue-800{% endif %}">
+              {{ upd.change_type|replace('_', ' ') }}
+            </span>
+          </div>
+          <h2 class="text-lg font-bold text-slate-900 leading-snug">{{ upd.title }}</h2>
+        </div>
+
+        <div class="text-right text-xs text-slate-500 flex-shrink-0">
+          <div>Published: <strong class="text-slate-800">{{ upd.issue_date }}</strong></div>
+          <div>Enforceable: <strong class="text-slate-800">{{ upd.effective_date }}</strong></div>
+        </div>
+      </div>
+
+      <!-- Summary & Categories -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+        <div class="md:col-span-2 bg-slate-50 p-3.5 rounded-lg border border-slate-200 text-slate-700 leading-relaxed">
+          <strong class="text-slate-900 block mb-1">Executive Summary:</strong>
+          {{ upd.summary }}
+        </div>
+
+        <div class="bg-blue-50/40 p-3.5 rounded-lg border border-blue-100 space-y-2">
+          <div>
+            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Impacted NBFC Segments:</span>
+            <div class="flex flex-wrap gap-1 mt-1">
+              {% for cat in upd.impacted_categories %}
+              <span class="px-2 py-0.5 rounded bg-white text-blue-900 text-[10px] font-semibold border border-blue-200">
+                {{ cat }}
+              </span>
+              {% endfor %}
+            </div>
+          </div>
+          <div class="text-[11px] text-slate-600 pt-1">
+            <span>Changed Clauses: <strong class="text-blue-900">{{ upd.changed_clauses_count }} Clauses</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Bar -->
+      <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
+        <span class="text-slate-400 text-[11px]">
+          Ingested via: <span class="font-mono text-slate-600">{{ upd.integration_source }}</span>
+        </span>
+
+        <div class="flex items-center gap-2">
+          {% if upd.source_url %}
+          <a href="{{ upd.source_url }}" target="_blank" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded text-xs transition">
+            Original RBI Source ↗
+          </a>
+          {% endif %}
+          <a href="{{ url_for('applicability_view', reg_id=upd.regulation_id) }}" class="px-4 py-1.5 bg-brand-700 hover:bg-brand-800 text-white font-bold rounded text-xs transition">
+            Evaluate Applicability for this Rule →
+          </a>
+        </div>
+      </div>
+
+    </div>
+    {% endfor %}
+  </div>
+
+</div>
+{% endblock %}

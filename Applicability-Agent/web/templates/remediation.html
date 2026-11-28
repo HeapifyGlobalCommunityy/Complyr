@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Remediation Centre{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">Remediation Centre</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Actionable operational tasks assigned to organizational departments to achieve full regulatory compliance.
+      </p>
+    </div>
+
+    <span class="integration-simulated-pill">Team 6 Action Planning Active</span>
+  </div>
+
+  <!-- Filters Bar -->
+  <div class="complyr-card p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+    
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="font-bold text-slate-600 uppercase tracking-wider text-[11px]">Filter by Status:</span>
+      <a href="{{ url_for('remediation_view') }}" class="px-2.5 py-1 rounded-md font-semibold {% if not filter_status %}bg-slate-900 text-white{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">
+        All Tasks ({{ all_tasks|length }})
+      </a>
+      <a href="{{ url_for('remediation_view', status='OPEN') }}" class="px-2.5 py-1 rounded-md font-semibold {% if filter_status == 'OPEN' %}bg-blue-600 text-white{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">
+        Open
+      </a>
+      <a href="{{ url_for('remediation_view', status='IN_PROGRESS') }}" class="px-2.5 py-1 rounded-md font-semibold {% if filter_status == 'IN_PROGRESS' %}bg-amber-600 text-white{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">
+        In Progress
+      </a>
+      <a href="{{ url_for('remediation_view', status='COMPLETED') }}" class="px-2.5 py-1 rounded-md font-semibold {% if filter_status == 'COMPLETED' %}bg-emerald-600 text-white{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">
+        Completed
+      </a>
+    </div>
+
+    <div class="text-slate-400 text-[11px]">
+      Showing {{ tasks|length }} tasks
+    </div>
+
+  </div>
+
+  <!-- Remediation Tasks Cards List -->
+  <div class="space-y-4">
+    {% for task in tasks %}
+    <div class="complyr-card p-5 space-y-3">
+      
+      <!-- Top Meta -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase
+            {% if task.priority == 'CRITICAL' %}badge-sev-high
+            {% elif task.priority == 'HIGH' %}badge-sev-med
+            {% else %}badge-sev-low{% endif %}">
+            {{ task.priority.value }} PRIORITY
+          </span>
+          <span class="text-xs font-bold text-slate-900">{{ task.department.value }}</span>
+          <span class="text-slate-300">|</span>
+          <span class="font-mono text-[10px] text-slate-400">{{ task.task_id }}</span>
+        </div>
+
+        <!-- Status & Due Date -->
+        <div class="flex items-center gap-3 text-xs">
+          <span class="text-slate-500">
+            Due: <strong class="text-slate-900">{{ task.due_date }}</strong>
+            <span class="text-[10px] text-slate-400">({{ task.days_remaining }} days)</span>
+          </span>
+
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-bold
+            {% if task.status == 'COMPLETED' %}bg-emerald-100 text-emerald-800 border border-emerald-300
+            {% elif task.status == 'IN_PROGRESS' %}bg-amber-100 text-amber-800 border border-amber-300
+            {% else %}bg-blue-100 text-blue-800 border border-blue-300{% endif %}">
+            {{ task.status.value|replace('_', ' ') }}
+          </span>
+        </div>
+      </div>
+
+      <!-- Title & Operational Description -->
+      <div>
+        <h2 class="text-sm font-bold text-slate-900">{{ task.title }}</h2>
+        <p class="text-xs text-slate-600 mt-1 leading-relaxed">{{ task.description }}</p>
+      </div>
+
+      <!-- Action Checklist -->
+      <div class="bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs space-y-1">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Required Action Steps:</span>
+        <ul class="space-y-1 text-slate-800 text-[11px]">
+          {% for step in task.action_steps %}
+          <li class="flex items-start gap-1.5">
+            <span class="text-blue-600 font-bold">›</span>
+            <span>{{ step }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+
+      <!-- Source Clause Grounding & Quick Status Changer -->
+      <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1 text-xs">
+        <div class="text-[11px] text-slate-500">
+          Statutory Source: <strong class="text-slate-700">{{ task.source_clause_number }} ({{ task.source_clause_heading }})</strong>
+          <span class="font-mono text-slate-400">[{{ task.circular_number }}]</span>
+        </div>
+
+        <!-- Inline Status Changer Form -->
+        <form method="POST" action="{{ url_for('remediation_update') }}" class="flex items-center gap-2">
+          <input type="hidden" name="task_id" value="{{ task.task_id }}">
+          <select name="status" class="border border-slate-300 rounded p-1 text-[11px] bg-white">
+            <option value="OPEN" {% if task.status == 'OPEN' %}selected{% endif %}>Mark as Open</option>
+            <option value="IN_PROGRESS" {% if task.status == 'IN_PROGRESS' %}selected{% endif %}>Mark as In Progress</option>
+            <option value="COMPLETED" {% if task.status == 'COMPLETED' %}selected{% endif %}>Mark as Completed</option>
+          </select>
+          <button type="submit" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded text-[11px] transition">
+            Update
+          </button>
+        </form>
+      </div>
+
+    </div>
+    {% else %}
+    <div class="complyr-card p-12 text-center text-slate-400 text-xs">
+      No remediation tasks found matching the filter criteria.
+    </div>
+    {% endfor %}
+  </div>
+
+</div>
+{% endblock %}

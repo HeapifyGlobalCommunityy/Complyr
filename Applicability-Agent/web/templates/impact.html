@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Business Impact Analysis Module{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">Business Impact Analysis Module</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Translates applicable regulations into operational impacts across 7 key financial company dimensions.
+      </p>
+    </div>
+
+    <span class="integration-core-pill">Core Engine Module</span>
+  </div>
+
+  <!-- Form Selection Card -->
+  <div class="complyr-card p-6">
+    <form method="POST" action="{{ url_for('impact_view') }}" class="space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+            Select Regulated Entity (NBFC Profile)
+          </label>
+          <select name="nbfc_id" class="w-full rounded-lg border-slate-300 border p-2.5 text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500">
+            {% for n in nbfcs %}
+            <option value="{{ n.id }}" {% if selected_nbfc and selected_nbfc.id == n.id %}selected{% endif %}>
+              {{ n.name }} ({{ n.layer or 'No Layer' }} | ₹{{ n.asset_size_cr or '?' }} Cr)
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+            Select RBI Regulatory Circular
+          </label>
+          <select name="regulation_id" class="w-full rounded-lg border-slate-300 border p-2.5 text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500">
+            {% for r in regulations %}
+            <option value="{{ r.id }}" {% if selected_reg and selected_reg.id == r.id %}selected{% endif %}>
+              {{ r.circular_number }} — {{ r.title }}
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+
+      </div>
+
+      <div class="pt-2 flex justify-end">
+        <button type="submit" class="px-5 py-2.5 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-lg transition shadow-sm">
+          🎯 Analyze Operational Business Impacts
+        </button>
+      </div>
+    </form>
+  </div>
+
+  {% if assessment %}
+  <!-- Results Display -->
+  <div class="complyr-card p-6 space-y-6">
+    
+    <!-- Top Result Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Impact Assessment Result</div>
+        <div class="flex items-center gap-3 mt-1">
+          {% if assessment.impact.overall_severity == 'HIGH' %}
+            <span class="px-3.5 py-1 rounded-full text-sm font-black badge-sev-high">● HIGH SEVERITY</span>
+          {% elif assessment.impact.overall_severity == 'MEDIUM' %}
+            <span class="px-3.5 py-1 rounded-full text-sm font-black badge-sev-med">● MEDIUM SEVERITY</span>
+          {% elif assessment.impact.overall_severity == 'LOW' %}
+            <span class="px-3.5 py-1 rounded-full text-sm font-black badge-sev-low">● LOW SEVERITY</span>
+          {% else %}
+            <span class="px-3.5 py-1 rounded-full text-sm font-bold text-slate-400 bg-slate-100">NONE</span>
+          {% endif %}
+
+          <span class="text-xs font-bold text-slate-800">
+            {{ assessment.impact.total_impacts_count }} Impacts Mapped Across {{ assessment.impact.impacts_by_area|length }} Dimensions
+          </span>
+        </div>
+      </div>
+
+      {% if assessment.impact.total_impacts_count > 0 %}
+      <a href="{{ url_for('remediation_view') }}" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg shadow-sm transition">
+        View Remediation Tasks →
+      </a>
+      {% endif %}
+    </div>
+
+    <!-- Executive Narrative Summary -->
+    <div class="space-y-2">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Executive Impact Summary</h3>
+      <p class="text-sm font-medium text-slate-800 bg-purple-50/40 p-4 rounded-xl border border-purple-100 leading-relaxed">
+        {{ assessment.impact.executive_summary }}
+      </p>
+    </div>
+
+    <!-- The 7 Core Business Dimensions Breakdown -->
+    <div class="space-y-4">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">
+        Detailed Operational Impact Breakdown (Across 7 Business Dimensions)
+      </h3>
+
+      {% if assessment.impact.impacts %}
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {% for imp in assessment.impact.impacts %}
+        <div class="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-3">
+          
+          <div class="flex items-center justify-between border-b border-slate-200/60 pb-2">
+            <div>
+              <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">{{ imp.business_area }}</span>
+              <span class="font-extrabold text-slate-900 text-sm">{{ imp.area_display_name }}</span>
+            </div>
+            <span class="px-2 py-0.5 rounded text-xs font-bold
+              {% if imp.severity == 'HIGH' %}badge-sev-high{% elif imp.severity == 'MEDIUM' %}badge-sev-med{% else %}badge-sev-low{% endif %}">
+              {{ imp.severity }}
+            </span>
+          </div>
+
+          <p class="text-slate-700 text-xs leading-relaxed">
+            {{ imp.explanation }}
+          </p>
+
+          <!-- Recommended Practical Next Actions Checklist -->
+          <div class="bg-white p-3 rounded-lg border border-slate-200 space-y-1.5">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Recommended Action Checklist:</span>
+            <ul class="space-y-1 text-slate-800 text-[11px]">
+              {% for act in imp.recommended_actions %}
+              <li class="flex items-start gap-1.5">
+                <span class="text-emerald-600 font-bold">✓</span>
+                <span>{{ act }}</span>
+              </li>
+              {% endfor %}
+            </ul>
+          </div>
+
+          <!-- Traceability Citation -->
+          <div class="text-[10px] text-slate-500 flex items-center justify-between pt-1">
+            <span>Mandated by: <strong class="text-slate-700">{{ imp.supporting_clause_number }} ({{ imp.supporting_clause_heading }})</strong></span>
+            <span class="font-mono text-slate-400">{{ imp.supporting_clause_id }}</span>
+          </div>
+
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="text-xs text-slate-400 italic p-6 bg-slate-50 rounded-xl border border-slate-200 text-center">
+        Zero operational impacts identified for this entity under this regulation.
+      </p>
+      {% endif %}
+    </div>
+
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

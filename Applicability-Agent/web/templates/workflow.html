@@ -1,0 +1,455 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Connected Compliance Workflow Runner{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">Connected Compliance Workflow Runner</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Executes the full 8-stage compliance operating system pipeline from regulatory ingestion to remediation.
+      </p>
+    </div>
+    {% if assessment %}
+    <a href="{{ url_for('report_view', assessment_id=assessment.assessment_id) }}" class="inline-flex items-center px-3.5 py-2 bg-slate-900 text-white rounded-lg text-xs font-bold hover:bg-slate-800 transition shadow-sm">
+      📄 View Formal Audit Report →
+    </a>
+    {% endif %}
+  </div>
+
+  <!-- Selection Form Card -->
+  <div class="complyr-card p-6">
+    <form method="POST" action="{{ url_for('workflow_view') }}" class="space-y-5">
+      
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        
+        <!-- Entity Selector -->
+        <div>
+          <label for="nbfc_id" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+            1. Target Regulated Entity (NBFC Profile)
+          </label>
+          <select name="nbfc_id" id="nbfc_id" class="w-full rounded-lg border-slate-300 border p-2.5 text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            {% for n in nbfcs %}
+            <option value="{{ n.id }}" {% if selected_nbfc and selected_nbfc.id == n.id %}selected{% endif %}>
+              {{ n.name }} ({{ n.layer or 'No Layer' }} | ₹{{ n.asset_size_cr or '?' }} Cr)
+            </option>
+            {% endfor %}
+          </select>
+
+          {% if selected_nbfc %}
+          <div class="mt-3 p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs space-y-1.5">
+            <div class="flex justify-between">
+              <span class="text-slate-500">SBR Layer:</span>
+              <span class="font-bold text-slate-800">{{ selected_nbfc.layer or 'Unspecified (Review Needed)' }}</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Deposit Status:</span>
+              <span class="font-bold text-slate-800">
+                {% if selected_nbfc.is_deposit_taking is none %}Unspecified{% elif selected_nbfc.is_deposit_taking %}Deposit-Taking (NBFC-D){% else %}Non-Deposit (NBFC-ND){% endif %}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Asset Size:</span>
+              <span class="font-bold text-slate-800">
+                {% if selected_nbfc.asset_size_cr is none %}Unspecified{% else %}₹{{ selected_nbfc.asset_size_cr }} Crores{% endif %}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Digital Lending:</span>
+              <span class="font-bold {% if selected_nbfc.digital_lending_enabled %}text-emerald-700{% else %}text-slate-800{% endif %}">
+                {% if selected_nbfc.digital_lending_enabled is none %}Unspecified{% elif selected_nbfc.digital_lending_enabled %}Active (DLAs / Apps){% else %}Disabled{% endif %}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Uses LSPs:</span>
+              <span class="font-bold text-slate-800">
+                {% if selected_nbfc.uses_lending_service_providers is none %}Unspecified{% elif selected_nbfc.uses_lending_service_providers %}Yes (Partners){% else %}No{% endif %}
+              </span>
+            </div>
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- Regulation Selector -->
+        <div>
+          <label for="regulation_id" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+            2. Ingested Regulatory Notification (RBI Circular)
+          </label>
+          <select name="regulation_id" id="regulation_id" class="w-full rounded-lg border-slate-300 border p-2.5 text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            {% for r in regulations %}
+            <option value="{{ r.id }}" {% if selected_reg and selected_reg.id == r.id %}selected{% endif %}>
+              {{ r.circular_number }} — {{ r.title }}
+            </option>
+            {% endfor %}
+          </select>
+
+          {% if selected_reg %}
+          <div class="mt-3 p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs space-y-1.5">
+            <div class="flex justify-between">
+              <span class="text-slate-500">Effective Enforcement:</span>
+              <span class="font-bold text-slate-800">{{ selected_reg.effective_date }}</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Structured Clauses:</span>
+              <span class="font-bold text-blue-700">{{ selected_reg.clauses|length }} Statutory Clauses</span>
+            </div>
+            <p class="text-[11px] text-slate-600 leading-relaxed pt-1 border-t border-slate-200">
+              <span class="font-medium text-slate-800">Summary:</span> {{ selected_reg.summary }}
+            </p>
+          </div>
+          {% endif %}
+        </div>
+
+      </div>
+
+      <div class="pt-3 border-t border-slate-200 flex items-center justify-between">
+        <span class="text-xs text-slate-500">
+          Shared Identifiers: <code class="font-mono text-blue-700">{{ selected_nbfc.id if selected_nbfc else 'NBFC' }}</code> + <code class="font-mono text-blue-700">{{ selected_reg.id if selected_reg else 'REG' }}</code>
+        </span>
+        <button type="submit" class="inline-flex items-center px-6 py-2.5 bg-brand-700 hover:bg-brand-800 text-white font-bold text-xs rounded-lg shadow-sm transition">
+          🚀 Run Complete Compliance Workflow
+        </button>
+      </div>
+
+    </form>
+  </div>
+
+  {% if assessment %}
+  <!-- ================================================================= -->
+  <!-- CONNECTED WORKFLOW OUTPUT DISPLAY                                 -->
+  <!-- ================================================================= -->
+
+  <!-- Top Executive Summary Banner -->
+  <div class="rounded-xl p-4 border flex items-center justify-between
+    {% if assessment.applicability.status == 'APPLICABLE' %}
+      bg-emerald-50 border-emerald-300 text-emerald-900
+    {% elif assessment.applicability.status == 'NOT_APPLICABLE' %}
+      bg-slate-100 border-slate-300 text-slate-800
+    {% else %}
+      bg-amber-50 border-amber-300 text-amber-900
+    {% endif %}">
+    
+    <div class="flex items-center space-x-3">
+      <div class="w-10 h-10 rounded-full flex items-center justify-center font-bold text-lg
+        {% if assessment.applicability.status == 'APPLICABLE' %}
+          bg-emerald-200 text-emerald-800
+        {% elif assessment.applicability.status == 'NOT_APPLICABLE' %}
+          bg-slate-300 text-slate-700
+        {% else %}
+          bg-amber-200 text-amber-800
+        {% endif %}">
+        {% if assessment.applicability.status == 'APPLICABLE' %}✓{% elif assessment.applicability.status == 'NOT_APPLICABLE' %}✕{% else %}!{% endif %}
+      </div>
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-wider opacity-75">Workflow Assessment Result</div>
+        <div class="text-base font-black">{{ assessment.summary_banner }}</div>
+      </div>
+    </div>
+
+    <div class="text-right text-xs">
+      <span class="text-slate-500 block">Assessment ID</span>
+      <span class="font-mono font-bold text-slate-800">{{ assessment.assessment_id }}</span>
+    </div>
+  </div>
+
+  <!-- Stage 3 & Stage 4: Core Assessment Modules Side-by-Side -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+    <!-- APPLICABILITY ASSESSMENT -->
+    <div class="complyr-card p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center space-x-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
+          <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">Applicability Assessment</h2>
+        </div>
+        <a href="{{ url_for('applicability_view', nbfc_id=assessment.nbfc_id, reg_id=assessment.regulation_id) }}" class="text-[11px] font-bold text-blue-700 hover:text-blue-900">
+          Dedicated View →
+        </a>
+      </div>
+
+      <!-- Determination Pill & Confidence Meter -->
+      <div class="flex items-center justify-between p-3 bg-slate-50 rounded-lg border border-slate-200">
+        <div>
+          <span class="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Status</span>
+          {% if assessment.applicability.status == 'APPLICABLE' %}
+            <span class="inline-block px-2.5 py-0.5 rounded text-xs font-black badge-applicable">● APPLICABLE</span>
+          {% elif assessment.applicability.status == 'NOT_APPLICABLE' %}
+            <span class="inline-block px-2.5 py-0.5 rounded text-xs font-black badge-not-applicable">○ NOT APPLICABLE</span>
+          {% else %}
+            <span class="inline-block px-2.5 py-0.5 rounded text-xs font-black badge-needs-review">⚠️ HUMAN REVIEW</span>
+          {% endif %}
+        </div>
+
+        <div>
+          <span class="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Confidence Score</span>
+          <div class="flex items-center space-x-2">
+            <div class="w-20 bg-slate-200 rounded-full h-2 overflow-hidden">
+              <div class="bg-blue-600 h-2 rounded-full" style="width: {{ (assessment.applicability.confidence_score * 100)|round }}%"></div>
+            </div>
+            <span class="text-xs font-bold text-slate-800">{{ (assessment.applicability.confidence_score * 100)|round }}%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Primary Rationale -->
+      <div>
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Executive Rationale</span>
+        <p class="text-xs text-slate-800 bg-blue-50/50 p-3 rounded-lg border border-blue-100 font-medium leading-relaxed">
+          {{ assessment.applicability.primary_reason }}
+        </p>
+      </div>
+
+      <!-- Cited Clauses -->
+      <div>
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1.5">
+          Source Clauses Supporting Determination ({{ assessment.applicability.supporting_clauses|length }})
+        </span>
+        <div class="space-y-2 max-h-48 overflow-y-auto pr-1">
+          {% for clause in assessment.applicability.supporting_clauses %}
+          <div class="p-2.5 bg-slate-50 rounded border border-slate-200 text-xs space-y-1">
+            <div class="flex justify-between font-bold text-slate-900 text-[11px]">
+              <span>{{ clause.clause_number }}: {{ clause.heading }}</span>
+              <span class="font-mono text-slate-400 text-[10px]">{{ clause.clause_id }}</span>
+            </div>
+            <div class="text-[10px] font-mono text-slate-600 bg-white p-1.5 rounded border border-slate-100">
+              "{{ clause.text_snippet }}"
+            </div>
+            <div class="text-[10px] text-blue-700 font-medium">
+              Trigger: {{ clause.why_matched }}
+            </div>
+          </div>
+          {% else %}
+          <p class="text-xs text-slate-400 italic">No specific clauses matched.</p>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <!-- BUSINESS IMPACT ANALYSIS -->
+    <div class="complyr-card p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center space-x-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-purple-600"></span>
+          <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">Business Impact Analysis</h2>
+        </div>
+        <a href="{{ url_for('impact_view', nbfc_id=assessment.nbfc_id, reg_id=assessment.regulation_id) }}" class="text-[11px] font-bold text-purple-700 hover:text-purple-900">
+          Dedicated View →
+        </a>
+      </div>
+
+      <!-- Severity & Count -->
+      <div class="flex items-center justify-between p-3 bg-slate-50 rounded-lg border border-slate-200">
+        <div>
+          <span class="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Peak Severity</span>
+          {% if assessment.impact.overall_severity == 'HIGH' %}
+            <span class="inline-block px-2.5 py-0.5 rounded text-xs font-black badge-sev-high">● HIGH SEVERITY</span>
+          {% elif assessment.impact.overall_severity == 'MEDIUM' %}
+            <span class="inline-block px-2.5 py-0.5 rounded text-xs font-black badge-sev-med">● MEDIUM SEVERITY</span>
+          {% elif assessment.impact.overall_severity == 'LOW' %}
+            <span class="inline-block px-2.5 py-0.5 rounded text-xs font-black badge-sev-low">● LOW SEVERITY</span>
+          {% else %}
+            <span class="inline-block px-2.5 py-0.5 rounded text-xs font-semibold text-slate-400 bg-slate-100">NONE</span>
+          {% endif %}
+        </div>
+
+        <div>
+          <span class="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Mapped Impacts</span>
+          <span class="text-xs font-bold text-slate-800">{{ assessment.impact.total_impacts_count }} Operational Items</span>
+        </div>
+      </div>
+
+      <!-- Executive Summary -->
+      <div>
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Impact Overview</span>
+        <p class="text-xs text-slate-800 bg-purple-50/40 p-3 rounded-lg border border-purple-100 leading-relaxed">
+          {{ assessment.impact.executive_summary }}
+        </p>
+      </div>
+
+      <!-- Affected Areas Counter -->
+      <div>
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1.5">Impacted Business Dimensions</span>
+        <div class="flex flex-wrap gap-1.5">
+          {% for area, count in assessment.impact.impacts_by_area.items() %}
+          <span class="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] text-slate-700 font-medium">
+            {{ area|replace('_', ' ')|title }}: <strong class="text-purple-700">{{ count }}</strong>
+          </span>
+          {% else %}
+          <span class="text-xs text-slate-400 italic">No operational dimensions impacted.</span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Action Items Checklist -->
+      {% if assessment.impact.impacts %}
+      <div class="space-y-2 max-h-48 overflow-y-auto pr-1">
+        {% for imp in assessment.impact.impacts[:3] %}
+        <div class="p-2.5 bg-slate-50 rounded border border-slate-200 text-xs space-y-1">
+          <div class="flex justify-between font-bold text-slate-900">
+            <span>{{ imp.area_display_name }}</span>
+            <span class="text-[10px] px-1.5 py-0.2 rounded {% if imp.severity == 'HIGH' %}badge-sev-high{% else %}badge-sev-med{% endif %}">{{ imp.severity.value }}</span>
+          </div>
+          <p class="text-[11px] text-slate-600 leading-snug">{{ imp.explanation|truncate(120) }}</p>
+          <div class="text-[10px] text-slate-400">Mandated by {{ imp.supporting_clause_number }}</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+    </div>
+
+  </div>
+
+  <!-- Stage 5 & Stage 6: Assurance & Remediation Grid -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+    <!-- COMPLIANCE VERIFICATION -->
+    <div class="complyr-card p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center space-x-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
+          <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">Compliance Verification</h2>
+        </div>
+        <span class="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+          {{ assessment.verification.status.value }} ({{ (assessment.verification.verification_score * 100)|round }}%)
+        </span>
+      </div>
+
+      <p class="text-xs text-slate-500">
+        Automated validation checking whether evidence is sufficient and all citations are grounded.
+      </p>
+
+      <div class="space-y-2">
+        {% for chk in assessment.verification.checks %}
+        <div class="p-2.5 rounded border text-xs flex items-center justify-between {% if chk.passed %}bg-emerald-50/50 border-emerald-200 text-emerald-900{% else %}bg-amber-50/50 border-amber-200 text-amber-900{% endif %}">
+          <div class="flex items-center space-x-2">
+            <span class="font-bold">{% if chk.passed %}✓{% else %}⚠️{% endif %}</span>
+            <span class="font-semibold">{{ chk.check_name }}</span>
+          </div>
+          <span class="text-[11px] opacity-80 max-w-[200px] truncate text-right">{{ chk.details }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- REMEDIATION CENTRE TASKS GENERATED -->
+    <div class="complyr-card p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center space-x-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-amber-600"></span>
+          <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">Generated Remediation Tasks</h2>
+        </div>
+        <a href="{{ url_for('remediation_view') }}" class="text-[11px] font-bold text-amber-700 hover:text-amber-900">
+          Open Remediation Board →
+        </a>
+      </div>
+
+      <p class="text-xs text-slate-500">
+        Operational action items assigned to responsible business departments.
+      </p>
+
+      {% if assessment.remediation_tasks %}
+      <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
+        {% for task in assessment.remediation_tasks %}
+        <div class="p-2.5 bg-slate-50 rounded border border-slate-200 text-xs space-y-1">
+          <div class="flex justify-between items-center">
+            <span class="font-bold text-slate-900">{{ task.department.value }}</span>
+            <span class="text-[10px] font-bold px-1.5 py-0.2 rounded {% if task.priority == 'CRITICAL' %}badge-sev-high{% else %}badge-sev-med{% endif %}">
+              {{ task.priority.value }}
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-700 font-medium">{{ task.title }}</p>
+          <div class="flex justify-between text-[10px] text-slate-400 pt-0.5">
+            <span>Due: <strong class="text-slate-700">{{ task.due_date }}</strong></span>
+            <span class="font-mono">{{ task.source_clause_number }}</span>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="text-xs text-slate-400 italic">No remediation tasks required for this entity.</p>
+      {% endif %}
+    </div>
+
+  </div>
+
+  <!-- Central Clause Traceability Matrix -->
+  {% if assessment.traceability_chain %}
+  <div class="complyr-card p-6 space-y-4">
+    <div class="flex items-center justify-between">
+      <div>
+        <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">Full Regulatory Clause-to-Impact Traceability Matrix</h2>
+        <p class="text-xs text-slate-500">Verifiable evidence trail connecting each operational action to statutory text</p>
+      </div>
+      <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">
+        100% Traceable
+      </span>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs border border-slate-200 rounded-lg">
+        <thead class="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
+          <tr>
+            <th class="p-3 w-1/4">Statutory Clause Citation</th>
+            <th class="p-3 w-1/4">Triggering NBFC Context</th>
+            <th class="p-3 w-1/4">Operational Impact & Area</th>
+            <th class="p-3 w-1/4">Assigned Remediation Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-200 bg-white">
+          {% for link in assessment.traceability_chain %}
+          <tr class="hover:bg-slate-50 transition">
+            
+            <td class="p-3 align-top space-y-1">
+              <span class="font-bold text-blue-900 block">{{ link.clause_number }}</span>
+              <span class="text-[11px] font-semibold text-slate-800 block">{{ link.clause_heading }}</span>
+              <div class="p-1.5 bg-slate-50 rounded border border-slate-200 text-[10px] text-slate-600 font-mono">
+                "{{ link.clause_source_text|truncate(120) }}"
+              </div>
+            </td>
+
+            <td class="p-3 align-top space-y-1 text-slate-700">
+              <span class="text-[11px] font-semibold text-slate-900 block">{{ assessment.nbfc_name }}</span>
+              <span class="text-[11px] text-slate-600 block">{{ link.nbfc_attribute_matched }}</span>
+              <span class="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded badge-applicable font-bold">
+                {{ link.applicability_status }}
+              </span>
+            </td>
+
+            <td class="p-3 align-top space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-bold text-slate-900">{{ link.business_area }}</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.2 rounded {% if link.severity == 'HIGH' %}badge-sev-high{% else %}badge-sev-med{% endif %}">
+                  {{ link.severity }}
+                </span>
+              </div>
+              <p class="text-[11px] text-slate-600 leading-snug">{{ link.impact_explanation|truncate(140) }}</p>
+            </td>
+
+            <td class="p-3 align-top space-y-1">
+              <ul class="text-[11px] text-slate-800 space-y-1">
+                {% for act in link.recommended_actions %}
+                <li class="flex items-start gap-1">
+                  <span class="text-blue-600 font-bold">›</span>
+                  <span>{{ act }}</span>
+                </li>
+                {% endfor %}
+              </ul>
+            </td>
+
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+  </div>
+  {% endif %}
+
+  {% endif %}
+
+</div>
+{% endblock %}

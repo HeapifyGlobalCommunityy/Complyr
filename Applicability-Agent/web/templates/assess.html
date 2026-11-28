@@ -1,0 +1,311 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Applicability Assessment Runner{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">Applicability Assessment Workflow</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Evaluates whether an RBI circular applies to a specific NBFC entity with statutory clause citations and zero hallucinations.
+      </p>
+    </div>
+
+    {% if assessment %}
+    <a href="{{ url_for('assessment_detail', assessment_id=assessment.assessment_id) }}" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-lg shadow-sm transition">
+      📄 View Formal Evidence Report →
+    </a>
+    {% endif %}
+  </div>
+
+  <!-- Form Selection Card -->
+  <div class="complyr-card p-6">
+    <form method="POST" action="{{ url_for('assess') }}" class="space-y-4">
+      
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        
+        <!-- Company Selector -->
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+            1. Select Target Regulated Entity (NBFC Profile)
+          </label>
+          <select name="company_id" class="w-full rounded-lg border-slate-300 border p-2.5 text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500">
+            {% for c in companies %}
+            <option value="{{ c.id }}" {% if selected_company and selected_company.id == c.id %}selected{% endif %}>
+              {{ c.name }} ({{ c.layer or 'No Layer' }} | ₹{{ c.asset_size_cr or '?' }} Cr | v{{ c.version }})
+            </option>
+            {% endfor %}
+          </select>
+
+          {% if selected_company %}
+          <div class="mt-3 p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs space-y-1.5">
+            <div class="flex justify-between">
+              <span class="text-slate-500">SBR Layer:</span>
+              <span class="font-bold text-slate-800">{{ selected_company.layer or 'Unspecified (Review Needed)' }}</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Deposit Status:</span>
+              <span class="font-bold text-slate-800">
+                {% if selected_company.is_deposit_taking is none %}Unspecified{% elif selected_company.is_deposit_taking %}Deposit-Taking (NBFC-D){% else %}Non-Deposit (NBFC-ND){% endif %}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Asset Size:</span>
+              <span class="font-bold text-slate-800">
+                {% if selected_company.asset_size_cr is none %}Unspecified{% else %}₹{{ selected_company.asset_size_cr }} Crores{% endif %}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Digital Lending:</span>
+              <span class="font-bold {% if selected_company.digital_lending_enabled %}text-emerald-700{% else %}text-slate-800{% endif %}">
+                {% if selected_company.digital_lending_enabled is none %}Unspecified{% elif selected_company.digital_lending_enabled %}Active (DLAs / Apps){% else %}Disabled{% endif %}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Uses LSPs:</span>
+              <span class="font-bold text-slate-800">
+                {% if selected_company.uses_lending_service_providers is none %}Unspecified{% elif selected_company.uses_lending_service_providers %}Yes (Partners){% else %}No{% endif %}
+              </span>
+            </div>
+            <div class="pt-1 border-t border-slate-200 text-slate-500 truncate">
+              <span class="font-semibold text-slate-700">Products:</span> {{ selected_company.products_offered|join(', ') or 'None specified' }}
+            </div>
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- Regulation Selector -->
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+            2. Select Regulatory Document (RBI Circular / Direction)
+          </label>
+          <select name="regulation_id" class="w-full rounded-lg border-slate-300 border p-2.5 text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500">
+            {% for r in regulations %}
+            <option value="{{ r.id }}" {% if selected_reg and selected_reg.id == r.id %}selected{% endif %}>
+              {% if r.is_demo_mode %}[DEMO]{% else %}[LIVE]{% endif %} {{ r.circular_number }} — {{ r.title }}
+            </option>
+            {% endfor %}
+          </select>
+
+          {% if selected_reg %}
+          <div class="mt-3 p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs space-y-1.5">
+            <div class="flex justify-between">
+              <span class="text-slate-500">Mode:</span>
+              <span class="font-bold {% if selected_reg.is_demo_mode %}text-amber-800{% else %}text-emerald-800{% endif %}">
+                {% if selected_reg.is_demo_mode %}🧪 Synthetic Demo Mode{% else %}🟢 Live Document Mode{% endif %}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Enforcement Date:</span>
+              <span class="font-bold text-slate-800">{{ selected_reg.effective_date }}</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Structured Clauses:</span>
+              <span class="font-bold text-blue-700">{{ selected_reg.clauses|length }} Statutory Clauses</span>
+            </div>
+            <p class="text-[11px] text-slate-600 leading-relaxed pt-1 border-t border-slate-200">
+              <span class="font-medium text-slate-800">Intent:</span> {{ selected_reg.summary }}
+            </p>
+          </div>
+          {% endif %}
+        </div>
+
+      </div>
+
+      <div class="pt-3 border-t border-slate-200 flex items-center justify-between">
+        <span class="text-xs text-slate-400">
+          Deterministic Rule Evaluation • Evidence Linked • Historical Audit Traceable
+        </span>
+        <button type="submit" class="px-6 py-2.5 bg-brand-700 hover:bg-brand-800 text-white font-bold text-xs rounded-lg transition shadow-sm">
+          ⚖️ Evaluate Regulatory Applicability
+        </button>
+      </div>
+
+    </form>
+  </div>
+
+  {% if assessment %}
+  <!-- ASSESSMENT RESULT DISPLAY -->
+  <div class="complyr-card p-6 space-y-6">
+    
+    <!-- Top Determination Banner -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Applicability Assessment Determination</div>
+        <div class="flex items-center gap-3 mt-1.5">
+          {% if assessment.status == 'APPLICABLE' %}
+            <span class="px-4 py-1 rounded-full text-sm font-black badge-applicable">● APPLICABLE</span>
+          {% elif assessment.status == 'NOT_APPLICABLE' %}
+            <span class="px-4 py-1 rounded-full text-sm font-black badge-not-applicable">○ NOT APPLICABLE</span>
+          {% else %}
+            <span class="px-4 py-1 rounded-full text-sm font-black badge-needs-review">⚠️ NEEDS HUMAN REVIEW</span>
+          {% endif %}
+
+          <div class="flex items-center space-x-2 text-xs">
+            <span class="text-slate-400">Confidence Score:</span>
+            <div class="w-16 bg-slate-200 rounded-full h-2 overflow-hidden">
+              <div class="bg-blue-600 h-2 rounded-full" style="width: {{ (assessment.confidence_score * 100)|round }}%"></div>
+            </div>
+            <span class="font-bold text-slate-800">{{ (assessment.confidence_score * 100)|round }}%</span>
+            <span class="text-[10px] text-slate-400">({{ assessment.confidence_level }})</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="text-right text-xs">
+        <span class="text-slate-400 block text-[10px] uppercase font-bold">Assessment ID</span>
+        <span class="font-mono font-bold text-slate-800 text-xs">{{ assessment.assessment_id }}</span>
+        <span class="text-[10px] text-slate-400 block">Company v{{ assessment.company_version }} • Regulation v{{ assessment.regulation_version }}</span>
+      </div>
+    </div>
+
+    <!-- Human Review Alert if required -->
+    {% if assessment.human_review_required %}
+    <div class="p-4 bg-amber-50 border border-amber-300 rounded-xl text-xs space-y-2">
+      <div class="font-bold text-amber-900 flex items-center justify-between">
+        <span class="flex items-center gap-1.5">
+          <span>⚠️</span> Decision Requires Compliance Officer Human Review
+        </span>
+        <a href="{{ url_for('reviews_view') }}" class="underline font-bold text-amber-900">
+          Open Review Queue →
+        </a>
+      </div>
+      <p class="text-amber-800 leading-relaxed font-medium">
+        {{ assessment.short_summary }}
+      </p>
+      {% if assessment.missing_information %}
+      <div class="pt-1">
+        <span class="font-bold text-amber-900">Missing Entity Attributes:</span>
+        <ul class="list-disc list-inside text-amber-800 mt-0.5">
+          {% for m in assessment.missing_information %}
+          <li>{{ m }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <!-- Short Decision Summary & Detailed Explanation -->
+    <div class="space-y-3">
+      <div>
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Decision Summary</span>
+        <div class="p-3 bg-blue-50/50 rounded-lg border border-blue-100 font-bold text-slate-800 text-xs">
+          {{ assessment.short_summary }}
+        </div>
+      </div>
+
+      <div>
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Detailed Evidence-Backed Rationale</span>
+        <p class="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-700 leading-relaxed">
+          {{ assessment.detailed_explanation }}
+        </p>
+      </div>
+    </div>
+
+    <!-- Conditions Satisfied & Not Satisfied Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+      
+      <!-- Satisfied -->
+      <div class="p-4 rounded-xl border bg-emerald-50/40 border-emerald-200 space-y-2">
+        <div class="font-bold text-emerald-900 flex items-center gap-1.5">
+          <span>✓</span> Conditions Satisfied ({{ assessment.conditions_satisfied|length }})
+        </div>
+        {% if assessment.conditions_satisfied %}
+        <ul class="space-y-1 text-emerald-950 text-[11px]">
+          {% for sat in assessment.conditions_satisfied %}
+          <li class="flex items-start gap-1.5">
+            <span class="text-emerald-600 font-bold">•</span>
+            <span>{{ sat }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <span class="text-slate-400 italic">None satisfied.</span>
+        {% endif %}
+      </div>
+
+      <!-- Not Satisfied -->
+      <div class="p-4 rounded-xl border bg-slate-50 border-slate-200 space-y-2">
+        <div class="font-bold text-slate-700 flex items-center gap-1.5">
+          <span>✕</span> Conditions Not Satisfied ({{ assessment.conditions_not_satisfied|length }})
+        </div>
+        {% if assessment.conditions_not_satisfied %}
+        <ul class="space-y-1 text-slate-600 text-[11px]">
+          {% for unsat in assessment.conditions_not_satisfied %}
+          <li class="flex items-start gap-1.5">
+            <span class="text-slate-400 font-bold">•</span>
+            <span>{{ unsat }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <span class="text-slate-400 italic">No unmet conditions.</span>
+        {% endif %}
+      </div>
+
+    </div>
+
+    <!-- Exceptions Considered -->
+    {% if assessment.exceptions_considered %}
+    <div class="p-4 rounded-xl border bg-amber-50/50 border-amber-200 text-xs space-y-1.5">
+      <span class="font-bold text-amber-900 block text-[11px] uppercase tracking-wider">Statutory Exceptions & Carve-Outs Evaluated:</span>
+      <ul class="list-disc list-inside text-amber-800 space-y-0.5">
+        {% for exc in assessment.exceptions_considered %}
+        <li>{{ exc }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    <!-- Supporting Statutory Clauses -->
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">
+          Exact Supporting Source Clauses ({{ assessment.supporting_clauses|length }} Cited)
+        </h3>
+        <span class="text-[11px] text-slate-400">Verbatim statutory text extracts</span>
+      </div>
+
+      {% if assessment.supporting_clauses %}
+      <div class="space-y-3">
+        {% for sc in assessment.supporting_clauses %}
+        <div class="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="font-extrabold text-blue-900">{{ sc.clause_number }}</span>
+              <span class="font-bold text-slate-800">— {{ sc.heading }}</span>
+            </div>
+            <div class="flex items-center gap-2 text-slate-400 text-[10px]">
+              {% if sc.page_number %}<span>Page {{ sc.page_number }}</span> •{% endif %}
+              <span class="font-mono">{{ sc.clause_id }}</span>
+            </div>
+          </div>
+
+          <div class="p-3 bg-white rounded-lg border border-slate-200 font-mono text-[11px] text-slate-800 leading-relaxed">
+            "{{ sc.source_text }}"
+          </div>
+
+          {% if sc.matched_reasons %}
+          <div class="text-[11px] text-blue-800 pt-1">
+            <span class="font-bold">Company Scope Match:</span> {{ sc.matched_reasons|join('; ') }}
+          </div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="text-xs text-slate-400 italic p-4 bg-slate-50 rounded-xl border border-slate-200">
+        No specific enforceable clauses were applicable to this entity profile.
+      </p>
+      {% endif %}
+    </div>
+
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

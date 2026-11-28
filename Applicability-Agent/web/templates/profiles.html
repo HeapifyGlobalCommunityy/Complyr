@@ -1,0 +1,199 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Company Profiles Management{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">Company Onboarding & NBFC Profiles</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Manage registered NBFC regulatory profiles under the RBI Scale-Based Regulation (SBR) framework.
+      </p>
+    </div>
+  </div>
+
+  <!-- Companies Grid -->
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+    {% for c in companies %}
+    <div class="complyr-card p-5 space-y-4">
+      
+      <div class="flex items-start justify-between">
+        <div>
+          <div class="flex items-center gap-1.5 mb-0.5">
+            <span class="text-[10px] font-mono text-slate-400">{{ c.id }}</span>
+            <span class="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-bold">Version {{ c.version }}</span>
+          </div>
+          <h2 class="text-sm font-bold text-slate-900 leading-snug">{{ c.name }}</h2>
+        </div>
+
+        <span class="px-2 py-0.5 rounded text-[11px] font-bold 
+          {% if c.layer == 'NBFC-ML' or c.layer == 'NBFC-UL' %}bg-purple-100 text-purple-800
+          {% elif c.layer == 'NBFC-BL' %}bg-blue-100 text-blue-800
+          {% else %}bg-amber-100 text-amber-800{% endif %}">
+          {{ c.layer or 'Layer Unspecified' }}
+        </span>
+      </div>
+
+      <!-- Attributes Grid -->
+      <div class="space-y-1.5 text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-100">
+        <div class="flex justify-between">
+          <span class="text-slate-400">CoR / Registration:</span>
+          <span class="font-mono font-medium text-slate-700">{{ c.registration_number or 'Not provided' }}</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Deposit Status:</span>
+          <span class="font-medium text-slate-800">
+            {% if c.is_deposit_taking is none %}
+              <span class="text-amber-700 font-bold">⚠️ Unknown / Missing</span>
+            {% elif c.is_deposit_taking %}
+              Deposit-Taking (NBFC-D)
+            {% else %}
+              Non-Deposit (NBFC-ND)
+            {% endif %}
+          </span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Asset Size:</span>
+          <span class="font-medium text-slate-800">
+            {% if c.asset_size_cr is none %}
+              <span class="text-amber-700 font-bold">⚠️ Unknown / Missing</span>
+            {% else %}
+              ₹{{ c.asset_size_cr }} Crores
+            {% endif %}
+          </span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Digital Lending:</span>
+          <span class="font-medium">
+            {% if c.digital_lending_enabled is none %}
+              <span class="text-amber-700 font-bold">⚠️ Unknown / Missing</span>
+            {% elif c.digital_lending_enabled %}
+              <span class="text-emerald-700 font-bold">Active (DLAs / Apps)</span>
+            {% else %}
+              <span class="text-slate-600">Inactive</span>
+            {% endif %}
+          </span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Uses LSPs:</span>
+          <span class="font-medium text-slate-800">
+            {% if c.uses_lending_service_providers is none %}
+              <span class="text-amber-700 font-bold">⚠️ Unknown / Missing</span>
+            {% elif c.uses_lending_service_providers %}
+              Yes (Third-party partners)
+            {% else %}
+              No
+            {% endif %}
+          </span>
+        </div>
+      </div>
+
+      <!-- Products Offered -->
+      <div>
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Products Offered</span>
+        <div class="flex flex-wrap gap-1">
+          {% for p in c.products_offered %}
+          <span class="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[11px] font-medium">
+            {{ p|replace('_', ' ')|title }}
+          </span>
+          {% else %}
+          <span class="text-xs text-amber-700 italic font-semibold">⚠️ No products specified</span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Actions -->
+      <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+        <a href="{{ url_for('edit_profile', company_id=c.id) }}" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded text-xs font-semibold transition">
+          ✏️ Edit Profile
+        </a>
+        <a href="{{ url_for('assess', company_id=c.id) }}" class="px-3 py-1.5 bg-brand-700 hover:bg-brand-800 text-white rounded text-xs font-bold transition">
+          Run Assessment →
+        </a>
+      </div>
+
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- Onboard New Company Profile Form -->
+  <div class="complyr-card p-6 space-y-4">
+    <div class="border-b border-slate-100 pb-2">
+      <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">+ Onboard New NBFC Company</h2>
+      <p class="text-xs text-slate-500">Register corporate attributes. All fields are validated before storage.</p>
+    </div>
+
+    <form method="POST" action="{{ url_for('profiles') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+      
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">Company Legal Name *</label>
+        <input type="text" name="name" required placeholder="e.g. Apex FinTech Lending Ltd" class="w-full border rounded p-2 border-slate-300">
+      </div>
+
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">RBI Certificate of Registration (CoR)</label>
+        <input type="text" name="registration_number" placeholder="e.g. N-14.03219" class="w-full border rounded p-2 border-slate-300">
+      </div>
+
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">Scale-Based Layer *</label>
+        <select name="layer" class="w-full border rounded p-2 border-slate-300 bg-white">
+          <option value="NBFC-BL">NBFC-BL (Base Layer: Assets &lt; ₹1,000 Cr)</option>
+          <option value="NBFC-ML">NBFC-ML (Middle Layer: Assets &gt;= ₹1,000 Cr)</option>
+          <option value="NBFC-UL">NBFC-UL (Upper Layer: Systemically Significant)</option>
+          <option value="NBFC-TL">NBFC-TL (Top Layer: Substantial Risk)</option>
+          <option value="">Leave Unspecified (Test missing info rule)</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">Deposit-Taking Status</label>
+        <select name="is_deposit_taking" class="w-full border rounded p-2 border-slate-300 bg-white">
+          <option value="false">Non-Deposit Taking (NBFC-ND)</option>
+          <option value="true">Deposit Taking (NBFC-D)</option>
+          <option value="">Unknown / Leave Blank</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">Asset Size in ₹ Crores</label>
+        <input type="number" step="any" name="asset_size_cr" placeholder="e.g. 750.0" class="w-full border rounded p-2 border-slate-300">
+      </div>
+
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">Operates Digital Lending Apps (DLAs)?</label>
+        <select name="digital_lending_enabled" class="w-full border rounded p-2 border-slate-300 bg-white">
+          <option value="true">Yes (Active mobile/web app lending)</option>
+          <option value="false">No (Pure branch-based operations)</option>
+          <option value="">Unknown / Leave Blank</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">Engages Lending Service Providers (LSPs)?</label>
+        <select name="uses_lending_service_providers" class="w-full border rounded p-2 border-slate-300 bg-white">
+          <option value="true">Yes (Partners with 3rd-party sourcing apps)</option>
+          <option value="false">No</option>
+          <option value="">Unknown / Leave Blank</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">Products Offered (comma-separated)</label>
+        <input type="text" name="products" placeholder="e.g. personal_loan, gold_loan, msme_loan" class="w-full border rounded p-2 border-slate-300">
+      </div>
+
+      <div class="sm:col-span-2 lg:col-span-4 pt-2">
+        <button type="submit" class="px-5 py-2.5 bg-brand-700 text-white rounded-lg font-bold hover:bg-brand-800 transition shadow-sm text-xs">
+          Save & Register Company Profile
+        </button>
+      </div>
+
+    </form>
+  </div>
+
+</div>
+{% endblock %}

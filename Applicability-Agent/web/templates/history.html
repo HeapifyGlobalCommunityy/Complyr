@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+
+{% block title %}Complyr — Assessment History{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-black text-slate-900 tracking-tight">Applicability Assessment History</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Persistent, unalterable log of all statutory applicability decisions with version tracking.
+      </p>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <a href="{{ url_for('compare_assessments') }}" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-bold transition">
+        ⚖️ Compare Assessments
+      </a>
+      <a href="{{ url_for('assess') }}" class="px-3.5 py-2 bg-brand-700 hover:bg-brand-800 text-white rounded-lg text-xs font-bold transition shadow-sm">
+        + New Assessment
+      </a>
+    </div>
+  </div>
+
+  <!-- Filter by Company -->
+  <div class="complyr-card p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+    <div class="flex items-center gap-2">
+      <span class="font-bold text-slate-600 uppercase tracking-wider text-[11px]">Filter by Company:</span>
+      <select onchange="window.location.href = this.value ? '{{ url_for('history_view') }}?company_id=' + this.value : '{{ url_for('history_view') }}'" class="border border-slate-300 rounded p-1.5 text-xs bg-white">
+        <option value="">All Companies ({{ assessments|length }} Records)</option>
+        {% for c in companies %}
+        <option value="{{ c.id }}" {% if company_filter == c.id %}selected{% endif %}>
+          {{ c.name }}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <span class="text-slate-400 text-[11px]">
+      Showing {{ assessments|length }} persistent assessment records
+    </span>
+  </div>
+
+  <!-- History Table -->
+  <div class="complyr-card overflow-hidden">
+    {% if assessments %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs">
+        <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+          <tr>
+            <th class="py-3 px-4">Assessment ID</th>
+            <th class="py-3 px-4">Evaluated Entity & Version</th>
+            <th class="py-3 px-4">Regulatory Circular & Version</th>
+            <th class="py-3 px-4">Determination</th>
+            <th class="py-3 px-4">Confidence</th>
+            <th class="py-3 px-4">Timestamp (UTC)</th>
+            <th class="py-3 px-4 text-right">Evidence Report</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for item in assessments %}
+          <tr class="hover:bg-slate-50/70 transition">
+            <td class="py-3 px-4 font-mono font-bold text-slate-800">
+              {{ item.assessment_id }}
+            </td>
+            <td class="py-3 px-4 font-bold text-slate-900">
+              {{ item.company_name }}
+              <span class="block text-[10px] text-slate-400 font-normal">Profile v{{ item.company_version }}</span>
+            </td>
+            <td class="py-3 px-4 text-slate-700 max-w-[220px] truncate" title="{{ item.regulation_title }}">
+              {{ item.regulation_title }}
+              <span class="block text-[10px] text-slate-400 font-mono">{{ item.circular_number }} (Doc v{{ item.regulation_version }})</span>
+            </td>
+            <td class="py-3 px-4">
+              {% if item.status == 'APPLICABLE' %}
+                <span class="inline-block px-2 py-0.5 rounded text-[11px] font-bold badge-applicable">APPLICABLE</span>
+              {% elif item.status == 'NOT_APPLICABLE' %}
+                <span class="inline-block px-2 py-0.5 rounded text-[11px] font-bold badge-not-applicable">NOT APPLICABLE</span>
+              {% else %}
+                <span class="inline-block px-2 py-0.5 rounded text-[11px] font-bold badge-needs-review">NEEDS REVIEW</span>
+              {% endif %}
+            </td>
+            <td class="py-3 px-4 font-semibold text-slate-700">
+              {{ (item.confidence_score * 100)|round }}%
+              <span class="text-[10px] text-slate-400">({{ item.confidence_level }})</span>
+            </td>
+            <td class="py-3 px-4 font-mono text-slate-500">
+              {{ item.assessed_at[:19]|replace('T', ' ') }}
+            </td>
+            <td class="py-3 px-4 text-right">
+              <a href="{{ url_for('assessment_detail', assessment_id=item.assessment_id) }}" class="text-blue-700 hover:text-blue-900 font-bold">
+                View Evidence →
+              </a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="p-12 text-center text-slate-400 text-xs">
+      No assessments recorded in history yet.
+    </div>
+    {% endif %}
+  </div>
+
+</div>
+{% endblock %}
