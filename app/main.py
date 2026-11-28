@@ -7,6 +7,7 @@ from sqlalchemy import desc, func, select
 from app.celery_app import celery_app
 from app.db import SessionLocal, init_db
 from app.models import Document, DocumentVersion, IngestionFailure, TextChunk
+from app.semantic_diff.router import router as semantic_diff_router
 
 
 @asynccontextmanager
@@ -16,11 +17,13 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="Complyr RBI Ingestion Agent",
-    version="0.1.0",
-    description="Discovers RBI regulatory PDFs, preserves versions, extracts text, and indexes citable passages.",
+    title="Complyr - RBI Compliance Operating System",
+    version="0.2.0",
+    description="RBI Ingestion Agent and Semantic Differentiator Agent.",
     lifespan=lifespan,
 )
+
+app.include_router(semantic_diff_router)
 
 
 @app.get("/health")
