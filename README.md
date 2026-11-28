@@ -1,15 +1,13 @@
 # Complyr: Regulatory Ingestion and Semantic Differentiation
 
 A local development implementation of regulatory ingestion and semantic change analysis for Complyr. It discovers RBI updates, downloads and preserves original PDFs, hashes each version, extracts text, runs OCR on sparse scanned pages, and indexes citable passages in PostgreSQL full-text search.
+# Complyr — Compliance Operating System for Indian NBFCs
 
-## What is included
+Complyr is a multi-agent system that automates the full regulatory compliance lifecycle for Indian NBFCs under RBI's Scale Based Regulation (SBR) framework — from ingesting RBI circulars to generating executable remediation plans with human-in-the-loop governance.
 
-- RBI Notifications RSS plus the RBI Notifications, Master Directions, and NBFC Notifications listing pages.
-- PostgreSQL for document metadata, versions, failures, and searchable source passages.
-- Local file storage for unchanged original PDFs (`data/regulatory-documents/`).
-- FastAPI for health, crawl, document listing, search, and failed-ingestion endpoints.
-- Celery worker and daily scheduler. Manual crawls are also available from the API.
-- PyMuPDF for PDF text extraction; Tesseract OCR is used page-by-page when a page has little extractable text.
+---
+
+## Architecture
 
 The initial Master Directions seed is focused on NBFC-specific directions. The general Notifications page and RSS feed may include material for other regulated entities; this starter stores RBI PDFs without deciding legal applicability. The semantic diff component compares selected provisions and produces cited candidate changes. Customer applicability, operational impact, remediation, and final verification belong to separate agents and human review.
 
@@ -29,74 +27,133 @@ Open the VS Code terminal (**Terminal → New Terminal**, PowerShell on Windows)
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 docker compose up --build -d
 ```
-
-The first build downloads the runtime images and Python packages, so it can take a few minutes. Check that the services started:
-
-```powershell
-docker compose ps
+RBI Website / RSS
+      │
+      ▼
+┌─────────────────┐     ┌──────────────────────────┐
+│ Ingestion Agent │────▶│ Semantic Differentiator   │
+│  (✅ merged)    │     │ Agent  (🔄 PR #2 open)    │
+│                 │     │                           │
+│ Crawls, hashes, │     │ Detects legal changes     │
+│ extracts, OCRs, │     │ between doc versions      │
+│ indexes PDFs    │     │ (new obligations,         │
+└─────────────────┘     │ threshold shifts, etc.)   │
+                        └────────────┬──────────────┘
+                                     │
+                                     ▼
+                        ┌──────────────────────────┐
+                        │ Applicability Agent       │
+                        │ (🔄 PR #5 open)           │
+                        │                           │
+                        │ Determines if a regulation│
+                        │ applies to a given NBFC   │
+                        │ profile (Base/Mid/Upper)  │
+                        └────────────┬──────────────┘
+                                     │
+                                     ▼
+                        ┌──────────────────────────┐
+                        │ Verifier Agent            │
+                        │ (🔄 PR #3 open)           │
+                        │                           │
+                        │ Grounds every claim in a  │
+                        │ cited regulatory source.  │
+                        │ Blocks unverified output. │
+                        └────────────┬──────────────┘
+                                     │
+                                     ▼
+                        ┌──────────────────────────┐
+                        │ Remediation Agent         │
+                        │ (🔄 PR #4 open)           │
+                        │                           │
+                        │ Generates policy redlines,│
+                        │ control specs, Jira tickets│
+                        │ QA cases, vendor forms,   │
+                        │ and human approval flow   │
+                        └──────────────────────────┘
 ```
 
-Open the API page at <http://localhost:8000/docs>. The database schema is created automatically when the API starts.
+---
 
-## Run the first crawl
+## Status
 
-In the API page, open **POST /crawl**, select **Try it out**, then **Execute**. This queues an ingestion job. Follow its progress in the VS Code terminal:
+| Agent | Status | PR | What it does |
+|-------|--------|----|-------------|
+| **Ingestion Agent** | ✅ Merged into `main` | #1 | Crawls RBI RSS + listing pages, downloads PDFs, hashes versions, runs OCR (Tesseract), indexes citable passages in Postgres full-text search |
+| **Semantic Differentiator Agent** | 🔄 PR #2 — open | [#2](https://github.com/HeapifyGlobalCommunityy/Complyr/pull/2) | Compares two document versions, detects substantive legal changes using Nemotron-70B + heuristic fallback, stores per-clause diff items with citations |
+| **Verifier Agent** | 🔄 PR #3 — open | [#3](https://github.com/HeapifyGlobalCommunityy/Complyr/pull/3) | Verifies every compliance claim has a valid cited source; deterministic checks + LLM claim entailment; blocks anything ungrounded |
+| **Remediation Agent** | 🔄 PR #4 — open | [#4](https://github.com/HeapifyGlobalCommunityy/Complyr/pull/4) | Translates verified gaps into policy redlines, control specs, Jira tickets, QA test cases, vendor questionnaires; CRO/GC/HoC approval quorum for HIGH/CRITICAL risk |
+| **Applicability Agent** | 🔄 PR #5 — open | [#5](https://github.com/HeapifyGlobalCommunityy/Complyr/pull/5) | Determines whether an RBI regulation applies to a specific NBFC (by layer, products, activity); clause-level evidence + confidence scores |
 
-```powershell
-docker compose logs -f worker
-```
+**Merge order:** #2 → #5 → #3 → #4
 
-The scheduled crawler also runs daily at 2:00 AM India time. The first crawl can take a while because it downloads PDFs and extracts them. If RBI's RSS feed is temporarily unavailable, the listing pages are still attempted.
+---
 
-## View what was ingested
+## What's running today (main branch)
 
-- **GET /documents** lists indexed documents and their latest stored versions.
-- **GET /documents/{document_id}/versions** lists every stored version for a document, newest first.
-- **GET /documents/{document_id}/versions/{version_id}/quality** shows page character counts, whether OCR ran, and pages with fewer than 80 extracted characters.
-- **GET /quality-review** lists pages flagged for manual review.
-- **GET /search?q=know+your+customer** searches extracted passages. Results include the RBI URL, page, section heading, version hash, and character offsets for citation.
-- **GET /failures** shows unresolved download or extraction failures, including IDs for actions. **POST /failures/{failure_id}/retry** queues a retry; **POST /failures/{failure_id}/resolve** marks a reviewed failure resolved.
+The ingestion agent is fully operational via Docker.
 
-Low-text flags are review hints, not OCR accuracy scores. New PDF versions get page signals during ingestion. To add signals to existing versions, run `docker compose exec worker python -m app.quality_backfill`.
-
-Stop the services while keeping the downloaded corpus:
+### Quickstart
 
 ```powershell
-docker compose down
+Copy-Item .env.example .env
+docker compose up --build -d
 ```
 
-Start them again with `docker compose up -d`. The Postgres data is in a Docker volume and survives a normal stop. PDFs stay in the project `data/` folder.
+Open **http://localhost:8000/docs** for the Swagger UI.
 
-## Useful commands
+### API endpoints (live)
 
-```powershell
-docker compose logs -f api       # API logs
-docker compose logs -f worker    # crawl and OCR logs
-docker compose restart worker    # restart the ingestion worker
-```
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/health` | Health check |
+| POST | `/crawl` | Queue a crawl job (Celery) |
+| GET | `/documents` | List ingested documents |
+| GET | `/documents/{id}/versions` | All versions of a document |
+| GET | `/documents/{id}/versions/{vid}/quality` | OCR quality signals per page |
+| GET | `/quality-review` | Pages flagged for manual review |
+| GET | `/search?q=...` | Full-text search across indexed passages |
+| GET | `/failures` | Unresolved ingestion failures |
+| POST | `/failures/{id}/retry` | Retry a failed ingestion |
+| POST | `/failures/{id}/resolve` | Mark a failure resolved |
 
-## Before using beyond local development
+### RBI sources crawled
 
-This is a starter, not a production deployment. Add authentication and authorization to the API, database migrations, stronger OCR confidence checks and review workflow, fetch caching/conditional requests, metrics and alerting, and deployment secrets management. Replace local document storage with S3-compatible object storage for shared or production deployments. Review RBI website terms and crawl politely. Keep original PDFs immutable; do not treat extracted/OCR text as authoritative without checking the cited source page.
+- RBI Notifications RSS feed
+- RBI Notifications listing page
+- RBI Master Directions (NBFC-focused)
+- RBI NBFC Notifications listing page
 
-## Import a PDF downloaded manually
+### Manual PDF import
 
-If RBI returns a human-verification page to the automated downloader but the PDF opens in your browser, save that PDF into the project `incoming/` folder. The worker container mounts this folder read-only. Import one file with:
+If RBI blocks automated download, save the PDF to `incoming/` and run:
 
 ```powershell
 docker compose exec worker python -m app.local_import `
-  --source-url "https://rbidocs.rbi.org.in/rdocs/content/pdfs/Utkarsh202910042026.pdf" `
-  --title "Utkarsh document" `
-  /incoming/Utkarsh202910042026.pdf
+  --source-url "https://rbidocs.rbi.org.in/..." `
+  --title "Document title" `
+  /incoming/filename.pdf
 ```
 
-The import reads the local file only; it does not make another request to RBI. It stores the original, hashes it, extracts/OCRs it, creates the version record, and indexes citation-ready passages. Replace the URL and title with those for the PDF you downloaded. Re-importing the same file and URL reports `unchanged` instead of duplicating the version.
+For bulk import use `incoming/manifest.csv` (columns: `filename,source_url,title,publication_date`).
 
-For several files, create `incoming/manifest.csv` with columns `filename,source_url,title,publication_date` (the date column is optional), then run:
+---
 
-```powershell
-docker compose exec worker python -m app.local_import --manifest /incoming/manifest.csv
-```
+## What's left
+
+| Item | Description |
+|------|-------------|
+| **Merge PRs #2–#5** | Review and merge the four open agent PRs in order |
+| **Integration layer** | Wire all agents into a single `app/main.py` with shared router mounts and unified `db.py` table creation |
+| **NVIDIA API key** | Add `NVIDIA_API_KEY` to `.env` for the Semantic Differentiator Agent (Nemotron model) |
+| **CorpusRepo adapter** | Implement the `CorpusRepo` / `TenantGraphRepo` protocols in the Verifier Agent against the existing Postgres schema |
+| **Auth & multi-tenancy** | Add authentication middleware and tenant isolation before any production use |
+| **Postgres migrations** | Replace `ALTER TABLE IF NOT EXISTS` with Alembic for schema versioning |
+| **S3 storage** | Replace local PDF storage with S3-compatible object storage for shared deployments |
+| **Monitoring** | Add metrics, alerting, and structured logging across all agents |
+
+---
+
+## Stack
 
 The importer reads every row in the manifest from files inside `incoming/` and reports each result. It is separate from RBI crawling and does not use `MAX_DOCUMENTS_PER_RUN`; the crawl limit continues to constrain automated discovery. Already imported files are marked unchanged, and a failure on one row does not prevent the remaining rows from being processed.
 
@@ -196,3 +253,8 @@ Clause alignment is conservative and one-to-one. Split, merged, deleted, and hea
 Comparison requests are synchronous. A client timeout or `curl: (52) Empty reply from server` does not establish whether a job completed. Check `/diff/jobs` and `docker compose logs --tail 100 api` before retrying. The development API uses `--reload`; editing Python files during a comparison can restart the process and interrupt it. A durable background comparison queue and cancellation are not implemented.
 
 For a column-length error, run the migration above. For a citation failure, inspect the source extraction and quote rather than weakening validation. For excessive additions, verify source scope and alignment before adjusting the model prompt or confidence threshold.
+- **FastAPI** + **Celery** + **Redis** — API and async task queue
+- **PostgreSQL** — document metadata, versions, text chunks, diff jobs
+- **PyMuPDF** + **Tesseract** — PDF extraction and OCR
+- **Nemotron-70B** (NVIDIA API) — legal semantic diff analysis
+- **Docker Compose** — local orchestration
