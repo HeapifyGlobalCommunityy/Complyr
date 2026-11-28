@@ -99,3 +99,86 @@ docker compose exec worker python -m app.local_import --manifest /incoming/manif
 ```
 
 The importer reads every row in the manifest from files inside `incoming/` and reports each result. It is separate from RBI crawling and does not use `MAX_DOCUMENTS_PER_RUN`; the crawl limit continues to constrain automated discovery. Already imported files are marked unchanged, and a failure on one row does not prevent the remaining rows from being processed.
+
+
+## Complyr — Remediation Agent & Human Review Gate
+
+
+## 📁 Directory Structure
+complyr/
+└── team3_remediation/
+    ├── schemas.py              # Pydantic V2 data contracts (all inputs & outputs)
+    ├── remediation_agent.py    # Core AI engine — policy redlines, tickets, vendor Qs, HTML dossier
+    ├── human_review.py         # Governance state machine, role routing & SHA-256 audit trail
+    ├── workflow_graph.py       # State machine with feedback loops
+    ├── api.py                  # FastAPI REST API
+    ├── run_remediation.py      # CLI demo runner
+    ├── interactive_review.py   # Interactive CLI for human review & sign-off
+    ├── test_remediation.py     # Automated pytest test suite
+    ├── batch_eval_runner.py    # Quality evaluator across all demo fixtures
+    └── demo_data/
+        ├── 01_digital_lending_kfs_leak.json         # RBI DLD 2022 — KFS APR & AWS data localization
+        ├── 02_video_kyc_vcip_spoof.json             # RBI KYC Section 18 — V-CIP GPS spoofing
+        └── 03_it_governance_disaster_recovery.json  # RBI IT Governance — DR in Singapore
+
+        
+## 🚀 Getting Started
+1. Install dependencies
+bash
+pip install fastapi uvicorn pydantic python-docx pytest
+2. Run the demo
+bash
+python team3_remediation/run_remediation.py
+
+Generates:
+
+remediation_plan_output.json — Full remediation plan
+remediation_dossier.html — Visual HTML dossier
+3. Run the REST API
+bash
+uvicorn team3_remediation.api:app --reload
+
+Open Swagger UI: http://127.0.0.1:8000/docs
+
+4. Run automated tests
+bash
+python -m pytest team3_remediation/test_remediation.py -v
+5. Run batch quality evaluation
+bash
+python team3_remediation/batch_eval_runner.py
+
+
+## 🔌 API Endpoints
+Method	Endpoint	Description
+POST	/v1/compliance/remediate	Generate a full remediation plan
+POST	/v1/compliance/remediate/{plan_id}/approve	Submit a human review decision
+GET	/v1/compliance/remediate/{plan_id}/dossier	Download the HTML dossier
+
+
+## 🏛️ Governance Logic
+Confidence Score	Risk Level	Required Approvers
+≥ 0.85	HIGH / CRITICAL	CRO + General Counsel + Head of Compliance (+ CISO if data/cloud)
+≥ 0.80	MEDIUM	Compliance Manager
+< 0.80	Any	❌ Blocked — insufficient confidence
+Any	LOW	✅ Auto-approved
+
+
+## 🔐 Audit Trail
+
+Every human decision is immutably logged with:
+
+Field	Description
+Who	Reviewer name & role
+When	UTC timestamp
+What	Decision + comments
+Proof	SHA-256 cryptographic hash
+
+
+## ✅ Test Results
+5 passed, 0 failed in 0.88s
+Test	What it covers
+test_task_t23_policy_redlines_and_citations	Policy redlines & RBI citations
+test_task_t24_tickets_and_test_cases	Jira tickets & QA test cases
+test_task_t25_vendor_questionnaires	Vendor due diligence items
+test_task_t26_risk_routing_high_vs_low	All 4 risk/confidence routing tiers
+test_evidence_vault_hash_is_valid_sha256	SHA-256 audit hash integrity
