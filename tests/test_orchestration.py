@@ -1,0 +1,133 @@
+from pathlib import Path
+
+import httpx
+import pytest
+
+from orchestration.decision_gate import ChoiceQuestion, JevDecisionGate
+from orchestration.registry import AGENTS, validate_registry
+from orchestration.service import OrchestrationService
+
+
+def regulation(*, unknown=False):
+    return {
+        "id": "RBI-DL-1", "circular_number": "RBI/2026/1", "title": "Digital Lending Directions",
+        "issue_date": "2026-01-01", "effective_date": "2026-02-01", "summary": "LSP controls",
+        "source_url": "https://rbi.org.in/example", "document_scope_criteria": {"target_layers": ["NBFC-ML"]},
+        "clauses": [{"clause_id": "DL-7.2", "clause_number": "7.2", "heading": "LSP controls",
+                     "text": "The regulated entity shall maintain evidence of LSP due diligence.",
+                     "criteria": {"requires_lsp_usage": True if not unknown else None, "relevant_products": ["personal_loan"]},
+                     "affected_business_areas": ["VENDORS_AND_LSPS"], "default_severity": "HIGH",
+                     "recommended_action_templates": ["Update LSP due diligence control"]}],
+    }
+
+
+def profile(tenant="tenant-a", *, applicable=True):
+    return {"id": tenant, "name": tenant, "layer": "NBFC-ML" if applicable else "NBFC-BL",
+            "is_deposit_taking": False, "asset_size_cr": 5000, "products_offered": ["personal_loan"],
+            "digital_lending_enabled": True, "uses_lending_service_providers": True,
+            "customer_types": ["retail"], "geographies": ["pan_india"], "business_activities": ["loan_disbursal"]}
+
+
+def event():
+    return {"event_id": "rce-1", "citations": ["rbi:RBI-DL-1#DL-7.2"], "changes": [{"citation": "rbi:RBI-DL-1#DL-7.2"}]}
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    return OrchestrationService(tmp_path)
+
+
+def test_jev_gate_uses_typed_choice_and_logs_model():
+    def handler(request):
+        assert request.headers["Authorization"] == "Bearer test-key"
+        return httpx.Response(200, json={"model": "jev-test", "answers": {"route": {
+            "type": "choice", "choice": "HUMAN_REVIEW", "confidence": 0.93,
+            "probabilities": {"HUMAN_REVIEW": 0.93, "REQUEST_EVIDENCE": 0.07}}},
+            "usage": {"input_tokens": 12, "output_tokens": 1}})
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    result = JevDecisionGate(api_key="test-key", client=client).decide(
+        gate="test", state={"risk": "high"}, questions={"route": ChoiceQuestion(
+            "Choose safe route", {"HUMAN_REVIEW": "human", "REQUEST_EVIDENCE": "evidence"}, 0.85)},
+        fallbacks={"route": "HUMAN_REVIEW"})
+    assert result["provider"] == "typesafe_jev"
+    assert result["model"] == "jev-test"
+    assert result["decisions"]["route"]["choice"] == "HUMAN_REVIEW"
+
+
+def test_jev_gate_low_confidence_fails_safe():
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={
+        "model": "jev-test", "answers": {"route": {"choice": "REQUEST_EVIDENCE", "confidence": 0.4}}})))
+    result = JevDecisionGate(api_key="test-key", client=client).decide(
+        gate="test", state={}, questions={"route": ChoiceQuestion(
+            "Choose", {"HUMAN_REVIEW": "human", "REQUEST_EVIDENCE": "evidence"}, 0.85)},
+        fallbacks={"route": "HUMAN_REVIEW"})
+    assert result["requires_review"] is True
+    assert result["decisions"]["route"]["choice"] == "HUMAN_REVIEW"
+
+
+def test_all_eight_agents_registered():
+    validate_registry()
+    assert len(AGENTS) == 8
+    assert {agent.graph for agent in AGENTS} <= {"regulatory", "assessment", "both"}
+
+
+def test_graph_a_verified_event_and_idempotency(service):
+    doc = {"document_id": "doc-1", "version_id": "v2", "title": "Directions", "content_hash": "new",
+           "artifact_ref": "artifact://reg/v2", "source_url": "https://rbi.org.in/x",
+           "semantic_changes": [{"new_text_span": "shall maintain evidence", "citation": "rbi:doc-1#7.2", "requires_human_review": False}]}
+    old = {"document_id": "doc-1", "version_id": "v1", "content_hash": "old", "artifact_ref": "artifact://reg/v1"}
+    first = service.start_regulatory(doc, old)
+    assert first["status"] == "COMPLETED"
+    assert first["verified_change_event"]["artifact_ref"] == "artifact://reg/v2"
+    duplicate = service.start_regulatory(doc, old)
+    assert duplicate["workflow_id"] == first["workflow_id"]
+
+
+def test_graph_a_invalid_document_fails_closed(service):
+    result = service.start_regulatory({"document_id": "x", "valid": False})
+    assert result["status"] == "FAILED"
+    assert result["error"]["stage"] == "ingestion"
+
+
+def test_graph_b_not_applicable_closes(service):
+    result = service.start_assessment("tenant-a", event(), profile(applicable=False), regulation())
+    assert result["status"] == "CLOSED_NOT_APPLICABLE"
+    assert "remediation" not in result
+
+
+def test_graph_b_interrupt_resume_and_plan_not_closure(service):
+    paused = service.start_assessment("tenant-a", event(), profile(), regulation())
+    assert "__interrupt__" in paused
+    workflow_id = paused["workflow_id"]
+    approved_verification = service.resume(workflow_id, {"decision": "APPROVED", "reviewer_id": "u1",
+        "reviewer_role": "Compliance", "authenticated": True}, "tenant-a")
+    assert "__interrupt__" in approved_verification
+    approved_plan = service.resume(workflow_id, {"decision": "APPROVED", "reviewer_id": "u2",
+        "reviewer_role": "CRO", "authenticated": True}, "tenant-a")
+    assert approved_plan["status"] == "PLAN_APPROVED"
+    assert approved_plan["closure"]["verified_closure"] is False
+    assert approved_plan["closure"]["implementation_status"] == "NOT_STARTED"
+    assert len(approved_plan["closure"]["manifest_hash"]) == 64
+    assert approved_plan["closure"]["agent_version"] == "orchestration.audit/1.0"
+
+
+def test_rejected_plan_is_not_authorized(service):
+    paused = service.start_assessment("tenant-a", event(), profile(), regulation())
+    step2 = service.resume(paused["workflow_id"], {"decision": "APPROVED", "reviewer_id": "u1", "reviewer_role": "Compliance", "authenticated": True}, "tenant-a")
+    rejected = service.resume(paused["workflow_id"], {"decision": "REJECTED", "reviewer_id": "u2", "reviewer_role": "CRO", "authenticated": True}, "tenant-a")
+    assert rejected["status"] == "PLAN_REJECTED"
+    assert "closure" not in rejected
+
+
+def test_tenant_isolation_and_auth(service):
+    with pytest.raises(PermissionError): service.start_assessment("tenant-b", event(), profile("tenant-a"), regulation())
+    paused = service.start_assessment("tenant-a", event(), profile(), regulation())
+    assert service.status(paused["workflow_id"], "tenant-b") is None
+    with pytest.raises(PermissionError): service.resume(paused["workflow_id"], {"decision": "APPROVED", "reviewer_id": "u", "reviewer_role": "CRO", "authenticated": False}, "tenant-a")
+
+
+def test_dispatch_partial_failure(service):
+    results = service.dispatch(event(), [profile("tenant-a"), profile("tenant-b")], {"tenant-a": regulation()})
+    assert "result" in results[0]
+    assert results[1]["error"]["type"] == "KeyError"

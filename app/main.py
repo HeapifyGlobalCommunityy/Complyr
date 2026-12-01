@@ -8,6 +8,7 @@ from app.celery_app import celery_app
 from app.db import SessionLocal, init_db
 from app.models import Document, DocumentVersion, IngestionFailure, TextChunk
 from app.semantic_diff.router import router as semantic_diff_router
+from orchestration.api import router as orchestration_router
 
 
 @asynccontextmanager
@@ -24,6 +25,7 @@ app = FastAPI(
 )
 
 app.include_router(semantic_diff_router)
+app.include_router(orchestration_router)
 
 
 @app.get("/health")
