@@ -2,7 +2,7 @@
 
 Complyr is a multi-agent backend platform that automates regulatory compliance for Indian NBFCs under RBI's Scale Based Regulation (SBR) — from ingesting RBI circulars and detecting semantic legal changes to assessing applicability, verifying citations, and generating auditable remediation plans.
 
-All five agent branches (PRs #1–#5) are merged into `main`.
+The five original agent branches (PRs #1–#5) are merged into `main`. Together with the orchestration-owned Human Review and Audit capabilities, the platform now exposes all eight product-level agent roles through two LangGraph workflows.
 
 ---
 
@@ -32,15 +32,49 @@ Mounted at `/diff` in `app/main.py` with ORM tables registered in `app/db.py`.
 - Evaluates document-level and clause-level applicability against NBFC profiles (SBR layer, products, journeys, outsourcing) and maps applicable clauses to operational impact.
 - Includes a standalone FastAPI + SQLite + Jinja2 web UI, seed data, PDF text extractor, and test suite.
 
+### 6. Two-tier LangGraph orchestration — `orchestration/`
+
+**Regulatory Intelligence Graph**
+
+`Ingestion → Semantic Diff → Verifier → Verified Change Event`
+
+**NBFC Assessment Graph**
+
+`Applicability → Impact → Verifier → Remediation → Human Review → Audit`
+
+- Runs every NBFC assessment in an isolated tenant-bound workflow.
+- Uses SQLite checkpoints for durable pause/resume during human review.
+- Provides deterministic conditional routing, idempotency, workflow status, event history, partial-failure dispatch, and authenticated approval contracts.
+- Keeps remediation-plan approval separate from implementation and verified closure.
+- Produces a SHA-256 audit manifest containing workflow history, approvals, and artifact references.
+- Exposes orchestration routes under `/v1/orchestration` through the main FastAPI application.
+
+### Agent coverage
+
+| Product role | Implementation |
+|---|---|
+| Ingestion | Existing ingestion service, persisted-contract adapter |
+| Semantic Diff | Existing semantic-diff service, persisted-contract adapter |
+| Applicability | Existing agent, direct in-process adapter |
+| Impact | Existing agent, direct in-process adapter |
+| Verifier | Existing verifier plus deterministic orchestration contract |
+| Remediation | Existing agent, direct in-process adapter |
+| Human Review | Existing review component plus LangGraph interrupts |
+| Audit | Local immutable evidence-manifest agent |
+
+### Jev decision gates
+
+Jev is optional and is used only for bounded routing decisions: regulatory evidence-versus-review triage, uncertain-applicability reviewer selection, and remediation review-tier selection. It never verifies citations, authorizes remediation, changes tenant scope, or marks work complete. Missing configuration, API errors, invalid choices, and low confidence all fall back conservatively to human review.
+
 ---
 
 ## What's Left
 
-- **Unified API & DB integration:** Mount `verifier_agent` and `team3_remediation` routers into `app/main.py` (currently only Ingestion and Semantic Diff are mounted), and either migrate `Applicability-Agent` from SQLite into PostgreSQL or wire it as a sidecar service.
-- **Verifier repository adapters:** Implement `CorpusRepo` and `TenantGraphRepo` against the main PostgreSQL tables (`documents`, `document_versions`, `text_chunks`).
-- **End-to-end pipeline orchestration:** Chain the agents automatically (`Ingestion` → `Semantic Diff` → `Applicability` → `Verifier` → `Remediation`).
+- **Verifier production adapters:** Implement `CorpusRepo`, `TenantGraphRepo`, and the configured independent verifier `LLMClient` against production stores. Until then, orchestration uses the deterministic verification contract and fails unsupported conclusions closed.
+- **Database consolidation:** Move Applicability storage and orchestration metadata/checkpoints into the approved production database for multi-process deployment.
+- **Evidence Vault integration:** Export the local Audit Agent manifest into the production evidence store and regulator-ready pack renderer.
 - **Environment & secrets:** Configure `NVIDIA_API_KEY` in `.env` for Nemotron-70B semantic diffing.
-- **Production hardening:** Add authentication and tenant-isolation middleware, replace `create_all`/`ALTER TABLE` with Alembic migrations, move local PDF storage to S3-compatible object storage, and add structured logging, metrics, and alerting.
+- **Production hardening:** Replace the API's bearer-token integration boundary with the deployment identity provider, replace `create_all`/`ALTER TABLE` with Alembic migrations, move local PDF storage to S3-compatible object storage, and add structured logging, metrics, and alerting.
 
 ---
 
@@ -51,7 +85,24 @@ Copy-Item .env.example .env
 docker compose up --build -d
 ```
 
-- **Main API (Ingestion + Semantic Diff):** `http://localhost:8000/docs`
+Run the orchestration tests and offline demonstration:
+
+```powershell
+pytest -q tests/test_orchestration.py
+python -m orchestration.demo
+```
+
+Optional Jev configuration:
+
+```powershell
+$env:TYPESAFE_API_KEY="<secret>"
+$env:JEV_API_URL="https://api.typesafe.ai/v1/systemone"
+$env:JEV_MODEL="jev-latest"
+```
+
+For production, pin `JEV_MODEL` to an approved model version. Without a key, the graphs remain fully runnable with conservative deterministic routing fallbacks.
+
+- **Main API (Ingestion + Semantic Diff + Orchestration):** `http://localhost:8000/docs`
 - **Applicability Agent UI (standalone):** `cd Applicability-Agent && uvicorn web.app:app --reload`
 - **Manual PDF import (if RBI blocks automated fetch):**
   ```powershell
@@ -71,4 +122,6 @@ docker compose up --build -d
 | Database | PostgreSQL (SQLAlchemy 2.0) / SQLite (Applicability UI) |
 | PDF & OCR | PyMuPDF + Tesseract |
 | LLM | Nemotron-70B (NVIDIA API) |
+| Orchestration | LangGraph + SQLite checkpoints |
+| Decision gates | Jev (optional; deterministic fallback) |
 | Infrastructure | Docker Compose |
