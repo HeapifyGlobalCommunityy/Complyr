@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -68,3 +68,90 @@ class IngestionFailure(Base):
     error: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TenantEntity(Base):
+    """Tenant-scoped entities (vendors, products, journeys, policies) for Verifier scope checks."""
+    __tablename__ = "tenant_entities"
+    __table_args__ = (UniqueConstraint("tenant_id", "entity_type", "entity_id", name="uq_tenant_entity"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(100), index=True)
+    entity_type: Mapped[str] = mapped_column(String(100), index=True)
+    entity_id: Mapped[str] = mapped_column(String(200), index=True)
+    name: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    metadata_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class VerificationRecord(Base):
+    """Persisted VerifierAgent results for auditability and retrieval."""
+    __tablename__ = "verification_records"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(100), index=True)
+    output_type: Mapped[str] = mapped_column(String(50))
+    verdict: Mapped[str] = mapped_column(String(50), index=True)
+    action: Mapped[str] = mapped_column(String(50))
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    citation_coverage: Mapped[float] = mapped_column(Float, default=0.0)
+    human_review_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    request_json: Mapped[dict] = mapped_column(JSONB)
+    result_json: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class RemediationPlanRecord(Base):
+    """PostgreSQL persistence for Team 3 Remediation Plans (replaces in-memory PLANS_DB)."""
+    __tablename__ = "remediation_plans"
+
+    remediation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    impact_id: Mapped[str] = mapped_column(String(100), index=True)
+    tenant_id: Mapped[str] = mapped_column(String(100), default="default", index=True)
+    review_status: Mapped[str] = mapped_column(String(50), index=True)
+    human_review_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    audit_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    plan_json: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    decisions: Mapped[list["RemediationDecisionRecord"]] = relationship(
+        back_populates="plan", cascade="all, delete-orphan"
+    )
+
+
+class RemediationDecisionRecord(Base):
+    """Immutable log of human review decisions for Remediation Plans."""
+    __tablename__ = "remediation_decisions"
+
+    decision_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    remediation_id: Mapped[str] = mapped_column(
+        ForeignKey("remediation_plans.remediation_id", ondelete="CASCADE"), index=True
+    )
+    reviewer_name: Mapped[str] = mapped_column(String(200))
+    reviewer_role: Mapped[str] = mapped_column(String(100))
+    decision: Mapped[str] = mapped_column(String(50))
+    comments: Mapped[str] = mapped_column(Text)
+    signature_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    plan: Mapped[RemediationPlanRecord] = relationship(back_populates="decisions")
+
+
+class PipelineRunRecord(Base):
+    """Tracks end-to-end automated pipeline runs triggered by regulatory ingestion."""
+    __tablename__ = "pipeline_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("document_versions.id", ondelete="CASCADE"), index=True)
+    base_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("document_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(50), default="PENDING", index=True)
+    diff_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    applicability_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    verification_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    remediation_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

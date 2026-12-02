@@ -1,31 +1,58 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from sqlalchemy import desc, func, select
 
 from app.celery_app import celery_app
 from app.db import SessionLocal, init_db
-from app.models import Document, DocumentVersion, IngestionFailure, TextChunk
+from app.models import Document, DocumentVersion, IngestionFailure, PipelineRunRecord, TextChunk
 from app.semantic_diff.router import router as semantic_diff_router
 from orchestration.api import router as orchestration_router
+from team3_remediation.api import router as remediation_router
+from verifier_agent.verifier.agent import VerifierAgent
+from verifier_agent.verifier.ports import (
+    NemotronLLMClient,
+    PostgresCorpusRepo,
+    PostgresTenantGraphRepo,
+    PostgresVerificationStore,
+)
+from verifier_agent.verifier.router import router as verifier_router
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(fastapi_app: FastAPI):
     init_db()
+    fastapi_app.state.verifier = VerifierAgent(
+        corpus=PostgresCorpusRepo(),
+        graph=PostgresTenantGraphRepo(),
+        llm=NemotronLLMClient(),
+        store=PostgresVerificationStore(),
+    )
     yield
 
 
 app = FastAPI(
     title="Complyr - RBI Compliance Operating System",
-    version="0.2.0",
-    description="RBI Ingestion Agent and Semantic Differentiator Agent.",
+    version="0.4.0",
+    description=(
+        "Unified Compliance OS API: Ingestion, Semantic Differentiator, "
+        "Verifier, Remediation & Human Review, and Orchestration (Applicability runs as sidecar)."
+    ),
     lifespan=lifespan,
 )
 
+
+@app.middleware("http")
+async def tenant_middleware(request: Request, call_next):
+    request.state.tenant_id = request.headers.get("X-Tenant-ID", "default")
+    return await call_next(request)
+
+
 app.include_router(semantic_diff_router)
 app.include_router(orchestration_router)
+app.include_router(verifier_router)
+app.include_router(remediation_router)
 
 
 @app.get("/health")
@@ -208,3 +235,46 @@ def resolve_failure(failure_id: int):
             failure.resolved_at = datetime.now(timezone.utc)
             session.commit()
         return {"failure_id": failure_id, "status": "resolved"}
+
+
+@app.post("/pipeline/trigger", status_code=202, tags=["Pipeline"])
+def trigger_pipeline(
+    document_id: int = Query(...),
+    version_id: int = Query(...),
+    request: Request = None,
+):
+    """Manually enqueue the end-to-end compliance pipeline for a DocumentVersion."""
+    tenant_id = getattr(request.state, "tenant_id", "default") if request else "default"
+    task = celery_app.send_task(
+        "app.tasks.run_compliance_pipeline_task",
+        args=[document_id, version_id, tenant_id],
+    )
+    return {"task_id": task.id, "document_id": document_id, "version_id": version_id, "status": "queued"}
+
+
+@app.get("/pipeline/runs", tags=["Pipeline"])
+def list_pipeline_runs(limit: int = Query(default=20, ge=1, le=100)):
+    """List recent end-to-end compliance pipeline executions."""
+    with SessionLocal() as session:
+        runs = session.scalars(
+            select(PipelineRunRecord).order_by(desc(PipelineRunRecord.created_at)).limit(limit)
+        ).all()
+        return {
+            "runs": [
+                {
+                    "id": r.id,
+                    "document_id": r.document_id,
+                    "version_id": r.version_id,
+                    "base_version_id": r.base_version_id,
+                    "status": r.status,
+                    "diff_job_id": r.diff_job_id,
+                    "applicability_summary": r.applicability_summary,
+                    "verification_id": r.verification_id,
+                    "remediation_id": r.remediation_id,
+                    "error_message": r.error_message,
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                    "completed_at": r.completed_at.isoformat() if r.completed_at else None,
+                }
+                for r in runs
+            ]
+        }

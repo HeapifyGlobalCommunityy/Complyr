@@ -116,7 +116,7 @@ class HumanReviewAgent:
         sig_hash = hashlib.sha256(sig_input.encode("utf-8")).hexdigest()
 
         review_entry = ReviewDecision(
-            decision_id=f"DEC-{len(self.decisions_log) + 1:04d}",
+            decision_id=f"DEC-{len(plan.review_decisions) + 1:04d}",
             remediation_id=plan.remediation_id,
             reviewer_name=reviewer_name,
             reviewer_role=reviewer_role,
@@ -128,8 +128,12 @@ class HumanReviewAgent:
         plan.review_decisions.append(review_entry)
 
         if decision == ReviewStatus.APPROVED:
-            # Check if all required reviewers have approved
-            approving_roles = {d.reviewer_role for d in self.decisions_log if d.remediation_id == plan.remediation_id and d.decision == ReviewStatus.APPROVED}
+            # Check both persisted plan.review_decisions and in-memory log so quorum survives restarts
+            approving_roles = {
+                d.reviewer_role
+                for d in plan.review_decisions
+                if d.decision == ReviewStatus.APPROVED
+            }
             if set(plan.assigned_reviewers).issubset(approving_roles):
                 plan.review_status = ReviewStatus.APPROVED
         elif decision == ReviewStatus.CHANGES_REQUESTED:

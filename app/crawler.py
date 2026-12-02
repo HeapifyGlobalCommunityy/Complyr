@@ -201,6 +201,17 @@ def process_pdf_content(candidate: Candidate, content: bytes, content_type="appl
                 .values(search_vector=func.to_tsvector("english", row.content))
             )
         session.commit()
+        doc_id, ver_id = doc.id, version.id
+    if settings.auto_pipeline_enabled:
+        try:
+            from app.celery_app import celery_app
+
+            celery_app.send_task(
+                "app.tasks.run_compliance_pipeline_task",
+                args=[doc_id, ver_id],
+            )
+        except Exception as exc:
+            logger.warning("Could not enqueue compliance pipeline for doc=%s ver=%s: %s", doc_id, ver_id, exc)
     return "ingested"
 
 
