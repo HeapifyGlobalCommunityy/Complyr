@@ -2,9 +2,11 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import desc, func, select
 
 from app.celery_app import celery_app
+from app.auth import authenticate_api_key
 from app.db import SessionLocal, init_db
 from app.models import Document, DocumentVersion, IngestionFailure, PipelineRunRecord, TextChunk
 from app.semantic_diff.router import router as semantic_diff_router
@@ -44,8 +46,39 @@ app = FastAPI(
 
 
 @app.middleware("http")
-async def tenant_middleware(request: Request, call_next):
-    request.state.tenant_id = request.headers.get("X-Tenant-ID", "default")
+async def api_key_authentication(request: Request, call_next):
+    # Health and interactive schema are operational/public. All application
+    # endpoints require a tenant-bound API key; X-Tenant-ID is never trusted.
+    public_paths = {"/health", "/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"}
+    if request.url.path in public_paths or request.method == "OPTIONS":
+        return await call_next(request)
+
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, raw_key = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not raw_key:
+        return JSONResponse(
+            {"detail": "A valid Complyr API key is required"},
+            status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    with SessionLocal() as session:
+        principal = authenticate_api_key(session, raw_key)
+    if principal is None:
+        return JSONResponse(
+            {"detail": "Invalid, expired, or revoked API key"},
+            status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if principal.permission != "read_only":
+        return JSONResponse({"detail": "Unsupported API key permission"}, status_code=403)
+    if request.method not in {"GET", "HEAD"}:
+        return JSONResponse({"detail": "This API key has read-only access"}, status_code=403)
+
+    request.state.tenant_id = principal.tenant_id
+    request.state.api_key_id = principal.key_id
+    request.state.permission = principal.permission
     return await call_next(request)
 
 
@@ -253,11 +286,14 @@ def trigger_pipeline(
 
 
 @app.get("/pipeline/runs", tags=["Pipeline"])
-def list_pipeline_runs(limit: int = Query(default=20, ge=1, le=100)):
+def list_pipeline_runs(request: Request, limit: int = Query(default=20, ge=1, le=100)):
     """List recent end-to-end compliance pipeline executions."""
+    tenant_id = request.state.tenant_id
     with SessionLocal() as session:
         runs = session.scalars(
-            select(PipelineRunRecord).order_by(desc(PipelineRunRecord.created_at)).limit(limit)
+            select(PipelineRunRecord)
+            .where(PipelineRunRecord.tenant_id == tenant_id)
+            .order_by(desc(PipelineRunRecord.created_at)).limit(limit)
         ).all()
         return {
             "runs": [

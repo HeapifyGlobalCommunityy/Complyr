@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from .service import OrchestrationService
@@ -13,7 +13,7 @@ class StartRegulatory(BaseModel):
 
 
 class StartAssessment(BaseModel):
-    tenant_id: str
+    tenant_id: str | None = None
     event: dict
     profile: dict
     regulation: dict
@@ -26,10 +26,11 @@ class ResumeRequest(BaseModel):
     comments: str = ""
 
 
-def actor(authorization: str = Header(...), x_tenant_id: str | None = Header(None)):
-    if not authorization.startswith("Bearer ") or len(authorization) < 12:
-        raise HTTPException(401, "authenticated bearer token required")
-    return x_tenant_id
+def actor(request: Request) -> str:
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if not tenant_id:
+        raise HTTPException(401, "authenticated tenant API key required")
+    return tenant_id
 
 
 @router.post("/regulatory")
@@ -39,8 +40,9 @@ def start_regulatory(body: StartRegulatory, _: str | None = Depends(actor)):
 
 @router.post("/assessments")
 def start_assessment(body: StartAssessment, tenant: str | None = Depends(actor)):
-    if tenant != body.tenant_id: raise HTTPException(403, "tenant boundary mismatch")
-    return service.start_assessment(body.tenant_id, body.event, body.profile, body.regulation)
+    if body.tenant_id is not None and tenant != body.tenant_id:
+        raise HTTPException(403, "tenant boundary mismatch")
+    return service.start_assessment(tenant, body.event, body.profile, body.regulation)
 
 
 @router.get("/runs/{workflow_id}")

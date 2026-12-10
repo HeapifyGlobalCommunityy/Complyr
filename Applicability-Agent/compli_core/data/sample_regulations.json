@@ -1,0 +1,87 @@
+[
+  {
+    "id": "RBI-2022-23-111",
+    "circular_number": "RBI/DEMO/2022-23/111",
+    "title": "Fictional Demo Digital Lending Guidelines",
+    "issuing_authority": "RBI (Fictional Demo Data)",
+    "department": "Department of Regulation",
+    "issue_date": "2022-09-02",
+    "effective_date": "2022-12-01",
+    "summary": "Synthetic test scenario for digital lending and LSP controls.",
+    "source_url": null,
+    "is_sample_data": true,
+    "document_scope_criteria": {"requires_digital_lending": true},
+    "clauses": [
+      {
+        "clause_id": "DLG-2022-C3.1",
+        "clause_number": "Clause 3.1",
+        "heading": "Direct borrower disbursement",
+        "text": "Digital loan disbursements must flow directly between the regulated entity and borrower.",
+        "criteria": {"requires_digital_lending": true},
+        "affected_business_areas": ["SOFTWARE_SYSTEMS", "VENDORS_AND_LSPS", "CUSTOMER_JOURNEYS", "POLICIES", "INTERNAL_CONTROLS"],
+        "default_severity": "HIGH",
+        "recommended_action_templates": ["Review disbursement routing and remove prohibited pass-through accounts."]
+      },
+      {
+        "clause_id": "DLG-2022-C4.2",
+        "clause_number": "Clause 4.2",
+        "heading": "LSP oversight and audit",
+        "text": "The regulated entity must maintain oversight and conduct periodic audits of each lending service provider.",
+        "criteria": {"requires_digital_lending": true, "requires_lsp_usage": true},
+        "affected_business_areas": ["VENDORS_AND_LSPS", "INTERNAL_CONTROLS"],
+        "default_severity": "HIGH",
+        "recommended_action_templates": ["Complete and record an LSP control review."]
+      }
+    ]
+  },
+  {
+    "id": "RBI-2022-23-88",
+    "circular_number": "RBI/DEMO/2022-23/88",
+    "title": "Fictional Demo Public Deposits Direction",
+    "issuing_authority": "RBI (Fictional Demo Data)",
+    "department": "Department of Regulation",
+    "issue_date": "2022-07-01",
+    "effective_date": "2022-10-01",
+    "summary": "Synthetic test scenario scoped to deposit-taking NBFCs.",
+    "is_sample_data": true,
+    "document_scope_criteria": {"deposit_status": "DEPOSIT_TAKING_ONLY"},
+    "clauses": []
+  },
+  {
+    "id": "RBI-2024-25-19",
+    "circular_number": "RBI/DEMO/2024-25/19",
+    "title": "Fictional Demo Gold Loan Fair Practices Circular",
+    "issuing_authority": "RBI (Fictional Demo Data)",
+    "department": "Department of Regulation",
+    "issue_date": "2024-04-12",
+    "effective_date": "2024-07-01",
+    "summary": "Synthetic test scenario scoped to gold loan products.",
+    "is_sample_data": true,
+    "document_scope_criteria": {"relevant_products": ["gold_loan"]},
+    "clauses": []
+  },
+  {
+    "id": "RBI-2024-25-AMBIGUOUS",
+    "circular_number": "RBI/DEMO/2024-25/AMBIGUOUS",
+    "title": "Draft Consultation on Unsecured Credit (Fictional Demo)",
+    "issuing_authority": "RBI (Fictional Demo Data)",
+    "department": "Department of Regulation",
+    "issue_date": "2024-05-01",
+    "effective_date": "2024-09-01",
+    "summary": "Synthetic draft scenario that must always receive human review.",
+    "is_sample_data": true,
+    "document_scope_criteria": {"relevant_products": ["personal_loan"]},
+    "clauses": [
+      {
+        "clause_id": "DRAFT-2024-C5.1",
+        "clause_number": "Clause 5.1 (Provisional)",
+        "heading": "Provisional capital buffer",
+        "text": "Entities with significant unsecured lending growth may be asked to maintain an additional capital buffer, subject to final determination.",
+        "criteria": {"relevant_products": ["personal_loan"]},
+        "affected_business_areas": ["PRODUCTS", "INTERNAL_CONTROLS"],
+        "default_severity": "MEDIUM",
+        "recommended_action_templates": ["Model the potential capital impact for review."]
+      }
+    ]
+  }
+]

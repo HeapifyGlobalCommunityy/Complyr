@@ -1,0 +1,88 @@
+"""API-key creation and authentication helpers for the unified API."""
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import secrets
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import APIKey, TenantOrganization
+
+
+KEY_PREFIX = "cmp_live_"
+
+
+@dataclass(frozen=True)
+class AuthenticatedAPIKey:
+    key_id: str
+    tenant_id: str
+    permission: str
+
+
+def digest_key(raw_key: str) -> str:
+    # Keys contain 256 bits of random secret material, so a fast digest is safe
+    # against guessing and allows verification without storing the credential.
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def create_tenant_key(
+    session: Session,
+    *,
+    tenant_id: str,
+    tenant_name: str,
+    key_name: str,
+    registration_number: str | None = None,
+    expires_at: datetime | None = None,
+    created_by: str | None = None,
+) -> str:
+    tenant = session.get(TenantOrganization, tenant_id)
+    if tenant is None:
+        tenant = TenantOrganization(
+            id=tenant_id,
+            name=tenant_name,
+            registration_number=registration_number,
+        )
+        session.add(tenant)
+        session.flush()
+    elif not tenant.is_active:
+        raise ValueError("Tenant is inactive")
+
+    key_id = secrets.token_hex(8)
+    raw_key = f"{KEY_PREFIX}{key_id}.{secrets.token_urlsafe(32)}"
+    session.add(APIKey(
+        id=key_id,
+        tenant_id=tenant.id,
+        name=key_name,
+        secret_hash=digest_key(raw_key),
+        created_by=created_by,
+        expires_at=expires_at,
+        permission="read_only",
+    ))
+    session.commit()
+    return raw_key
+
+
+def authenticate_api_key(session: Session, raw_key: str) -> AuthenticatedAPIKey | None:
+    if not raw_key.startswith(KEY_PREFIX) or "." not in raw_key:
+        return None
+    key_id, _secret = raw_key[len(KEY_PREFIX):].split(".", 1)
+    if not key_id or not _secret:
+        return None
+
+    api_key = session.scalar(select(APIKey).where(APIKey.id == key_id))
+    if api_key is None or api_key.revoked_at is not None:
+        return None
+    if api_key.expires_at is not None and api_key.expires_at <= datetime.now(timezone.utc):
+        return None
+    if not hmac.compare_digest(digest_key(raw_key), api_key.secret_hash):
+        return None
+
+    tenant = session.get(TenantOrganization, api_key.tenant_id)
+    if tenant is None or not tenant.is_active:
+        return None
+    api_key.last_used_at = datetime.now(timezone.utc)
+    session.commit()
+    return AuthenticatedAPIKey(api_key.id, tenant.id, api_key.permission)

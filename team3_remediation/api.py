@@ -8,6 +8,7 @@ Exposes production-ready REST API endpoints backed by PostgreSQL:
 """
 
 import os
+import tempfile
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
@@ -62,9 +63,10 @@ def generate_remediation_plan(gap_input: ImpactAssessmentInput, request: Request
 
 
 @router.get("/v1/compliance/remediate/{plan_id}", response_model=RemediationPlan)
-def get_remediation_plan(plan_id: str):
+def get_remediation_plan(plan_id: str, request: Request):
     """Retrieves an existing remediation plan by its ID from PostgreSQL."""
-    plan = get_plan(plan_id)
+    tenant_id = getattr(request.state, "tenant_id", "default")
+    plan = get_plan(plan_id, tenant_id)
     if plan is None:
         raise HTTPException(status_code=404, detail=f"Plan '{plan_id}' not found.")
     return plan
@@ -73,14 +75,14 @@ def get_remediation_plan(plan_id: str):
 @router.post("/v1/compliance/remediate/{plan_id}/approve", tags=["Governance & Human Review"])
 def record_human_approval(plan_id: str, approval: ApprovalRequest, request: Request):
     """Records human review decision (CRO, CISO, GC sign-off) and updates evidence hash in PostgreSQL."""
-    plan = get_plan(plan_id)
+    tenant_id = getattr(request.state, "tenant_id", "default")
+    plan = get_plan(plan_id, tenant_id)
     if plan is None:
         raise HTTPException(
             status_code=404,
             detail=f"Plan '{plan_id}' not found. Please generate a new plan first via POST /v1/compliance/remediate.",
         )
 
-    tenant_id = getattr(request.state, "tenant_id", "default")
     try:
         updated_plan = review_engine.record_decision(
             plan=plan,
@@ -123,15 +125,20 @@ def record_human_approval(plan_id: str, approval: ApprovalRequest, request: Requ
 
 
 @router.get("/v1/compliance/remediate/{plan_id}/dossier", response_class=HTMLResponse, tags=["Assurance"])
-def get_visual_dossier(plan_id: str):
+def get_visual_dossier(plan_id: str, request: Request):
     """Serves the interactive visual HTML/Word dossier with color-coded redlines and Task T29 audit trail."""
-    plan = get_plan(plan_id)
+    tenant_id = getattr(request.state, "tenant_id", "default")
+    plan = get_plan(plan_id, tenant_id)
     if plan is None:
         raise HTTPException(status_code=404, detail=f"Plan '{plan_id}' not found.")
 
-    remediation_agent.export_html_word_dossier(plan, DOSSIER_PATH)
-    with open(DOSSIER_PATH, "r", encoding="utf-8") as f:
-        return f.read()
+    # Keep generated customer dossiers isolated per request. A shared output
+    # path can let concurrent requests overwrite one another across tenants.
+    with tempfile.TemporaryDirectory(prefix="complyr-dossier-") as temp_dir:
+        dossier_path = os.path.join(temp_dir, "remediation_dossier.html")
+        remediation_agent.export_html_word_dossier(plan, dossier_path)
+        with open(dossier_path, "r", encoding="utf-8") as f:
+            return f.read()
 
 
 # Standalone FastAPI app (for `uvicorn team3_remediation.api:app`)

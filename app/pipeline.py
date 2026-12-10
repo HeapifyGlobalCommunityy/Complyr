@@ -97,6 +97,7 @@ def run_compliance_pipeline(document_id: int, version_id: int, tenant_id: str = 
             document_id=document_id,
             version_id=version_id,
             base_version_id=prev_version.id if prev_version else None,
+            tenant_id=tenant_id,
             status="RUNNING",
         )
         session.add(run_rec)

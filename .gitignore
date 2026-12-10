@@ -20,6 +20,10 @@ env/
 
 # ── Local data & storage ────────────────────────────────────────────────────────
 data/
+!Applicability-Agent/compli_core/data/
+Applicability-Agent/compli_core/data/*
+!Applicability-Agent/compli_core/data/sample_nbfcs.json
+!Applicability-Agent/compli_core/data/sample_regulations.json
 incoming/*.pdf
 *.sqlite
 *.sqlite3
