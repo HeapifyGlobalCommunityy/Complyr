@@ -141,6 +141,7 @@ docker compose up --build -d
   Invoke-RestMethod http://localhost:8001/api/companies -Headers @{ Authorization = "Bearer $apiKey" }
   ```
   The default key can read the linked profile and assessments. Add `--scope applicability:write` when creating a key to allow profile changes, regulation ingestion, assessment creation, or review submissions.
+- **Tenant data boundaries:** NBFC profiles, applicability assessments, pipeline runs, verification records, remediation plans, and assessment workflow runs are isolated by the authenticated tenant. The RBI document corpus, search results, semantic-diff jobs, and regulatory framework library are shared reference data; ingestion failures and quality-review results are system-wide operational data. Running the Remediation API standalone still requires the same tenant API key and matching `remediation:read` or `remediation:write` scope.
 - Manual PDF import (if RBI returns a verification page):
   ```powershell
   docker compose exec worker python -m app.local_import `
@@ -158,7 +159,8 @@ cd verifier_agent && uvicorn main:app --reload --port 8001
 pytest verifier_agent/tests/test_verifier.py -v
 
 # Remediation Agent API & tests
-uvicorn team3_remediation.api:app --reload --port 8002
+# Run the standalone API on the same Compose network as Postgres and API keys
+docker compose run --rm -p 8002:8002 api uvicorn team3_remediation.api:app --host 0.0.0.0 --port 8002
 pytest team3_remediation/test_remediation.py -v
 
 # Semantic Diff unit tests

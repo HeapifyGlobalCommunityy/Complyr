@@ -13,6 +13,8 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+from app.auth_middleware import authenticate_scoped_request
+
 try:
     from .schemas import ImpactAssessmentInput, RemediationPlan, ReviewStatus
     from .remediation_agent import RemediationAgent
@@ -147,4 +149,12 @@ app = FastAPI(
     description="Regulatory change to control action plane for Indian NBFCs (Tasks T23, T24, T25, T26)",
     version="1.0.0",
 )
+
+
+@app.middleware("http")
+async def standalone_api_key_authentication(request: Request, call_next):
+    """Keep the standalone service on the same tenant and scope boundary."""
+    return await authenticate_scoped_request(request, call_next)
+
+
 app.include_router(router)
