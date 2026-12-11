@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import desc, func, select
 
+from app.authorization import required_scope_for_request
 from app.celery_app import celery_app
 from app.auth import authenticate_api_key
 from app.db import SessionLocal, init_db
@@ -71,14 +72,16 @@ async def api_key_authentication(request: Request, call_next):
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if principal.permission != "read_only":
-        return JSONResponse({"detail": "Unsupported API key permission"}, status_code=403)
-    if request.method not in {"GET", "HEAD"}:
-        return JSONResponse({"detail": "This API key has read-only access"}, status_code=403)
+    required_scope = required_scope_for_request(request.url.path, request.method)
+    if required_scope is None:
+        return JSONResponse({"detail": "No authorization scope is configured for this endpoint"}, status_code=403)
+    if required_scope and required_scope not in principal.scopes:
+        return JSONResponse({"detail": f"API key lacks required scope: {required_scope}"}, status_code=403)
 
     request.state.tenant_id = principal.tenant_id
     request.state.api_key_id = principal.key_id
     request.state.permission = principal.permission
+    request.state.scopes = principal.scopes
     return await call_next(request)
 
 
@@ -104,6 +107,7 @@ def authenticated_principal(request: Request):
         "tenant_id": request.state.tenant_id,
         "api_key_id": request.state.api_key_id,
         "permission": request.state.permission,
+        "scopes": list(request.state.scopes),
     }
 
 

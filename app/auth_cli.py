@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
+from app.authorization import SCOPE_CATALOG
 from app.auth import create_tenant_key
 from app.db import SessionLocal, init_db
 from app.models import APIKey, TenantOrganization
@@ -19,13 +20,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Manage Complyr tenant API keys")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    create = commands.add_parser("create-key", help="Create an NBFC tenant and read-only API key")
+    create = commands.add_parser("create-key", help="Create an NBFC tenant API key; defaults to read-only scopes")
     create.add_argument("--tenant-id", required=True)
     create.add_argument("--tenant-name", required=True)
     create.add_argument("--registration-number")
     create.add_argument("--key-name", required=True)
     create.add_argument("--created-by", help="Operator identifier for the provisioning audit trail")
     create.add_argument("--expires-in-days", type=int)
+    create.add_argument(
+        "--scope",
+        action="append",
+        choices=sorted(SCOPE_CATALOG),
+        help="Granted scope; repeat to grant multiple scopes. Omitting it grants all read scopes.",
+    )
 
     revoke = commands.add_parser("revoke-key", help="Revoke an API key by its non-secret key ID")
     revoke.add_argument("--key-id", required=True)
@@ -52,6 +59,7 @@ def main() -> None:
                 key_name=args.key_name,
                 created_by=args.created_by,
                 expires_at=expires_at,
+                scopes=args.scope,
             )
             print("API key (shown once):")
             print(raw_key)
@@ -73,7 +81,9 @@ def main() -> None:
             ).all()
             for key in keys:
                 state = "revoked" if key.revoked_at else "active"
-                print(f"{key.id}\t{key.name}\t{key.permission}\t{state}\t{key.created_at.isoformat()}")
+                stored_scopes = getattr(key, "scopes", None)
+                scopes = ",".join(stored_scopes if stored_scopes is not None else [])
+                print(f"{key.id}\t{key.name}\t{key.permission}\t{scopes}\t{state}\t{key.created_at.isoformat()}")
 
 
 if __name__ == "__main__":

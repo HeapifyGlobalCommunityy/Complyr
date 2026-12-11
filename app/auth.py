@@ -9,6 +9,7 @@ import secrets
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.authorization import DEFAULT_READ_SCOPES, SCOPE_CATALOG
 from app.models import APIKey, TenantOrganization
 
 
@@ -20,6 +21,7 @@ class AuthenticatedAPIKey:
     key_id: str
     tenant_id: str
     permission: str
+    scopes: tuple[str, ...]
 
 
 def digest_key(raw_key: str) -> str:
@@ -37,7 +39,13 @@ def create_tenant_key(
     registration_number: str | None = None,
     expires_at: datetime | None = None,
     created_by: str | None = None,
+    scopes: list[str] | tuple[str, ...] | None = None,
 ) -> str:
+    selected_scopes = tuple(sorted(set(scopes if scopes is not None else DEFAULT_READ_SCOPES)))
+    unknown_scopes = set(selected_scopes) - SCOPE_CATALOG
+    if unknown_scopes:
+        raise ValueError(f"Unknown API key scope(s): {', '.join(sorted(unknown_scopes))}")
+
     tenant = session.get(TenantOrganization, tenant_id)
     if tenant is None:
         tenant = TenantOrganization(
@@ -59,7 +67,8 @@ def create_tenant_key(
         secret_hash=digest_key(raw_key),
         created_by=created_by,
         expires_at=expires_at,
-        permission="read_only",
+        permission="scoped" if any(scope.endswith(":write") for scope in selected_scopes) else "read_only",
+        scopes=list(selected_scopes),
     ))
     session.commit()
     return raw_key
@@ -85,4 +94,6 @@ def authenticate_api_key(session: Session, raw_key: str) -> AuthenticatedAPIKey 
         return None
     api_key.last_used_at = datetime.now(timezone.utc)
     session.commit()
-    return AuthenticatedAPIKey(api_key.id, tenant.id, api_key.permission)
+    stored_scopes = getattr(api_key, "scopes", None)
+    scopes = tuple(DEFAULT_READ_SCOPES if stored_scopes is None else stored_scopes)
+    return AuthenticatedAPIKey(api_key.id, tenant.id, api_key.permission, scopes)

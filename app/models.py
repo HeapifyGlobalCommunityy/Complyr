@@ -1,10 +1,10 @@
 from datetime import date, datetime, timezone
 
 from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import TSVECTOR
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.authorization import DEFAULT_READ_SCOPES
 from app.db import Base
 
 
@@ -37,6 +37,7 @@ class APIKey(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     permission: Mapped[str] = mapped_column(String(30), default="read_only")
+    scopes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=lambda: list(DEFAULT_READ_SCOPES))
 
 
 class Document(Base):

@@ -18,7 +18,7 @@ All five initial cohort PRs (#1–#5) are merged into `main`. This README docume
 | **6. Audit Agent & Evidence Vault** | §5.1.7, Workstream 5 | **Partial** | SHA-256 plan/decision hashing exists in `team3_remediation/human_review.py`; full regulator-ready Evidence Vault & export packs not built |
 | **7. Obligation Graph & Compliance Fabric** | §3.1, §5 Layer 3–4 | **Not Started** | No unified graph (`Obligation → Applies To → Control → Evidence → Owner → System → Risk → Deadline`) |
 | **8. Privacy RAG (PRAG) & Dual-Rail Reasoning** | §3.1, Workstream 3 | **Not Started** | Tenant isolation, PII redaction, and purpose-bound retrieval not yet implemented |
-| **9. One-API-Key Surface & Experience Layer** | §5 Layer 1, §6 | **Partial** | Tenant-bound read-only API-key authentication is implemented in the unified API; user console, human login, write scopes, unified SDK and product endpoints remain |
+| **9. One-API-Key Surface & Experience Layer** | §5 Layer 1, §6 | **Partial** | Tenant-bound API-key authentication and named route scopes are implemented; user console, human login, unified SDK and product endpoints remain |
 | **10. KYC / V-CIP / AML Wedge** | §7 | **Not Started** | Only covered as demo scenarios in `team3_remediation`; dedicated `complyr.kyc()` module not built |
 | **11. Six Strategic Enterprise Additions** | §8.1–8.6 | **Not Started** | Atlas Intake, Market Standard, Assurance Portal, Sovereign BYOC, Lending Connectors, Shadow Run not built |
 
@@ -85,7 +85,7 @@ Translates verified impact gaps into executable actions (`team3_remediation/reme
    - Implement strict tenant isolation, PII redaction, policy-based access control, and purpose-bound retrieval so customer data and internal policies remain segregated from regulatory corpus reasoning.
    - Build the dual-rail reasoning pipeline (Rail 1: authoritative regulatory text + internal evidence; Rail 2: reasoning + impact analysis) gated by the Verifier Agent.
 6. **One-API-Key Experience Layer & SDK:**
-   - Extend the initial tenant-bound, read-only API-key auth with human user management, scoped write permissions, and the unified `/v1/` endpoints and Python/REST SDK: `complyr.watch()`, `complyr.check()`, `complyr.explain()`, `complyr.map()`, `complyr.remediate()`, `complyr.evidence()`, `complyr.kyc()`, and `complyr.vendor()`.
+   - Extend the tenant-bound, scoped API-key auth with human user management and the unified `/v1/` endpoints and Python/REST SDK: `complyr.watch()`, `complyr.check()`, `complyr.explain()`, `complyr.map()`, `complyr.remediate()`, `complyr.evidence()`, `complyr.kyc()`, and `complyr.vendor()`.
    - Build the unified customer Console, Slack/Teams notifications, and mobile approval flows.
 7. **KYC, V-CIP & AML Wedge (`complyr.kyc()`):**
    - Build regulation-aware KYC journey mapping, V-CIP control assurance (geo-tagging, timestamps, liveness/spoof detection, face matching, concurrent audit, forged identity reporting), risk-based periodic review recalculation, PMLA-aligned AML scenario library, sanctions/adverse media orchestration, KYC drift detection, and regulator-ready case files.
@@ -124,21 +124,23 @@ Copy-Item .env.example .env
 docker compose up --build -d
 ```
 - Swagger UI: **http://localhost:8000/docs**
-- The scheduled crawler continues to run via Celery Beat. Manual crawl and other write operations return `403` for these read-only tenant keys.
-- **API key MVP:** application routes (except `/health` and API schema pages) require `Authorization: Bearer <api-key>`. Keys are tenant-bound and read-only; write methods return `403`. Create or revoke keys from the API container with `python -m app.auth_cli`; the secret is printed only at creation. For example:
+- The scheduled crawler continues to run via Celery Beat. Manual crawl and write operations require the matching `:write` scope.
+- **API keys and scopes:** application routes (except `/health` and API schema pages) require `Authorization: Bearer <api-key>`. Keys are tenant-bound. New keys default to all read scopes and no write scopes. Create or revoke keys from the API container with `python -m app.auth_cli`; the secret is printed only at creation. For example:
   ```powershell
   docker compose exec api python -m app.auth_cli create-key --tenant-id acme-finance --tenant-name "Acme Finance" --key-name integration
+  # A narrowly scoped key that can read documents and run semantic comparisons:
+  docker compose exec api python -m app.auth_cli create-key --tenant-id acme-finance --tenant-name "Acme Finance" --key-name diff-integration --scope documents:read --scope diff:read --scope diff:write
   docker compose exec api python -m app.auth_cli list-keys --tenant-id acme-finance
   docker compose exec api python -m app.auth_cli revoke-key --key-id <key-id>
   ```
-  Send the returned secret as `Authorization: Bearer <api-key>`. `X-Tenant-ID` is ignored. Human login and user roles are not part of this initial slice.
+  Repeat `--scope` to grant specific access; omitting it keeps the key read-only. Available scopes are `documents:read/write`, `ingestion:read/write`, `pipeline:read/write`, `diff:read/write`, `verification:read/write`, `remediation:read/write`, `orchestration:read/write`, and `applicability:read/write`. Send the returned secret as `Authorization: Bearer <api-key>`. `X-Tenant-ID` is ignored. Human login and user roles are not part of this initial slice.
 - **Applicability API (port 8001):** it validates the same bearer key through the unified API and scopes profiles and assessments to the tenant. The tenant ID must equal the SQLite company profile ID (for example, `nbfc-demo-01`); a tenant without a matching profile receives `403`. Regulations are shared reference data. The service uses `COMPLYR_AUTH_URL` (Docker Compose sets it to `http://api:8000/internal/auth/me`). For a local `python run.py` process, set it to `http://localhost:8000/internal/auth/me`. Example demo key:
   ```powershell
   docker compose exec api python -m app.auth_cli create-key --tenant-id nbfc-demo-01 --tenant-name "NovaFin Digital Credit Ltd (Demo)" --key-name applicability-demo
   $apiKey = "<paste the returned key>"
   Invoke-RestMethod http://localhost:8001/api/companies -Headers @{ Authorization = "Bearer $apiKey" }
   ```
-  Applicability writes are also blocked for these read-only keys.
+  The default key can read the linked profile and assessments. Add `--scope applicability:write` when creating a key to allow profile changes, regulation ingestion, assessment creation, or review submissions.
 - Manual PDF import (if RBI returns a verification page):
   ```powershell
   docker compose exec worker python -m app.local_import `

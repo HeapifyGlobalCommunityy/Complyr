@@ -57,9 +57,6 @@ async def tenant_api_key_authentication(request: Request, call_next):
     if scheme.lower() != "bearer" or not raw_key:
         return JSONResponse({"detail": "A valid Complyr API key is required"}, status_code=401,
                             headers={"WWW-Authenticate": "Bearer"})
-    if request.method not in {"GET", "HEAD"}:
-        return JSONResponse({"detail": "This API key has read-only access"}, status_code=403)
-
     auth_url = os.getenv("COMPLYR_AUTH_URL", "http://api:8000/internal/auth/me")
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
@@ -80,14 +77,16 @@ async def tenant_api_key_authentication(request: Request, call_next):
     try:
         principal = response.json()
         tenant_id = principal["tenant_id"]
-        permission = principal["permission"]
+        scopes = principal["scopes"]
     except (ValueError, KeyError, TypeError):
         return JSONResponse({"detail": "Authentication service returned an invalid response"}, status_code=503)
-    if permission != "read_only":
-        return JSONResponse({"detail": "Unsupported API key permission"}, status_code=403)
+    required_scope = "applicability:read" if request.method in {"GET", "HEAD"} else "applicability:write"
+    if not isinstance(scopes, list) or required_scope not in scopes:
+        return JSONResponse({"detail": f"API key lacks required scope: {required_scope}"}, status_code=403)
 
     token = _tenant_context.set(tenant_id)
     request.state.tenant_id = tenant_id
+    request.state.scopes = scopes
     try:
         if ComplyrRepository.get_company(tenant_id) is None:
             return JSONResponse({"detail": "No Applicability profile is linked to this NBFC tenant"}, status_code=403)
