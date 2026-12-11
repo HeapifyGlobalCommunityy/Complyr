@@ -68,6 +68,7 @@ def create_tenant_key(
     created_by: str | None = None,
     scopes: list[str] | tuple[str, ...] | None = None,
     applicability_company_id: str | None = None,
+    commit: bool = True,
 ) -> str:
     if applicability_company_id is not None:
         applicability_company_id = applicability_company_id.strip()
@@ -108,8 +109,42 @@ def create_tenant_key(
         permission="scoped" if any(scope.endswith(":write") for scope in selected_scopes) else "read_only",
         scopes=list(selected_scopes),
     ))
-    session.commit()
+    if commit:
+        session.commit()
     return raw_key
+
+
+def prepare_tenant_key_rotation(
+    session: Session,
+    *,
+    key_id: str,
+    replacement_name: str,
+    created_by: str | None = None,
+    expires_at: datetime | None = None,
+) -> tuple[str, APIKey]:
+    """Create a same-tenant replacement while leaving the old key usable."""
+    old_key = session.get(APIKey, key_id)
+    if old_key is None:
+        raise ValueError("API key not found")
+    if old_key.revoked_at is not None:
+        raise ValueError("API key is already revoked")
+    tenant = session.get(TenantOrganization, old_key.tenant_id)
+    if tenant is None or not tenant.is_active:
+        raise ValueError("Tenant is missing or inactive")
+
+    raw_key = create_tenant_key(
+        session,
+        tenant_id=tenant.id,
+        tenant_name=tenant.name,
+        key_name=replacement_name,
+        created_by=created_by,
+        expires_at=expires_at,
+        scopes=getattr(old_key, "scopes", None),
+        applicability_company_id=getattr(tenant, "applicability_company_id", None),
+        commit=False,
+    )
+    session.commit()
+    return raw_key, old_key
 
 
 def authenticate_api_key(session: Session, raw_key: str) -> AuthenticatedAPIKey | None:

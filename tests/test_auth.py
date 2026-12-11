@@ -9,6 +9,7 @@ from app.auth import (
     create_tenant_key,
     digest_key,
     link_tenant_to_applicability_profile,
+    prepare_tenant_key_rotation,
 )
 from app.models import APIKey, TenantOrganization
 
@@ -18,6 +19,7 @@ class FakeSession:
         self.tenant = tenant
         self.api_key = api_key
         self.added = []
+        self.commit_count = 0
 
     def get(self, model, _key):
         return self.tenant if model is TenantOrganization else self.api_key
@@ -39,7 +41,7 @@ class FakeSession:
             self.tenant.is_active = True
 
     def commit(self):
-        pass
+        self.commit_count += 1
 
 
 def make_key(raw_key, **overrides):
@@ -90,6 +92,8 @@ def test_authentication_resolves_tenant_from_valid_key():
     assert principal.permission == "read_only"
     assert principal.applicability_company_id is None
     assert principal.scopes == DEFAULT_READ_SCOPES
+    assert session.api_key.last_used_at is not None
+    assert session.api_key.last_used_at.tzinfo is not None
 
 
 def test_create_key_stores_explicit_profile_mapping_and_scopes():
@@ -167,3 +171,54 @@ def test_authentication_rejects_tampered_expired_revoked_and_inactive_keys():
 
     for api_key, tenant, supplied_key in cases:
         assert authenticate_api_key(FakeSession(tenant=tenant, api_key=api_key), supplied_key) is None
+
+
+def test_rejected_authentication_does_not_change_last_used_timestamp():
+    raw_key = "cmp_live_abc123.secret-value"
+    previously_used = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    api_key = make_key(raw_key, last_used_at=previously_used)
+
+    assert authenticate_api_key(
+        FakeSession(tenant=SimpleNamespace(id="nbfc-a", is_active=True), api_key=api_key),
+        raw_key + "-tampered",
+    ) is None
+    assert api_key.last_used_at == previously_used
+
+
+def test_rotation_preserves_tenant_mapping_and_scopes_until_old_key_is_revoked():
+    old_key = make_key(
+        "cmp_live_old.secret",
+        id="old-key",
+        tenant_id="tenant-a",
+        name="old integration",
+        scopes=["documents:read", "applicability:read"],
+    )
+    tenant = SimpleNamespace(
+        id="tenant-a", name="Example Finance Ltd", is_active=True,
+        applicability_company_id="profile-a",
+    )
+    session = FakeSession(tenant=tenant, api_key=old_key)
+
+    new_secret, original_key = prepare_tenant_key_rotation(
+        session,
+        key_id="old-key",
+        replacement_name="new integration",
+        created_by="operator-1",
+    )
+
+    new_key = session.api_key
+    assert new_secret.startswith("cmp_live_")
+    assert new_key.tenant_id == "tenant-a"
+    assert new_key.scopes == ["applicability:read", "documents:read"]
+    assert tenant.applicability_company_id == "profile-a"
+    assert original_key is old_key
+    assert old_key.revoked_at is None
+    assert session.commit_count == 1
+
+
+def test_rotation_rejects_already_revoked_key():
+    old_key = make_key("cmp_live_old.secret", revoked_at=datetime.now(timezone.utc))
+    session = FakeSession(tenant=SimpleNamespace(id="nbfc-a", name="Example", is_active=True), api_key=old_key)
+
+    with pytest.raises(ValueError, match="already revoked"):
+        prepare_tenant_key_rotation(session, key_id=old_key.id, replacement_name="replacement")
