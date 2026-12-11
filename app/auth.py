@@ -57,6 +57,17 @@ def link_tenant_to_applicability_profile(
     session.commit()
 
 
+def set_tenant_active(session: Session, *, tenant_id: str, is_active: bool) -> TenantOrganization:
+    """Enable or suspend a tenant without changing or revoking its API keys."""
+    tenant = session.get(TenantOrganization, tenant_id)
+    if tenant is None:
+        raise ValueError("Tenant not found")
+    if tenant.is_active != is_active:
+        tenant.is_active = is_active
+        session.commit()
+    return tenant
+
+
 def create_tenant_key(
     session: Session,
     *,

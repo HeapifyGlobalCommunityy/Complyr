@@ -10,6 +10,7 @@ from app.auth import (
     digest_key,
     link_tenant_to_applicability_profile,
     prepare_tenant_key_rotation,
+    set_tenant_active,
 )
 from app.models import APIKey, TenantOrganization
 
@@ -222,3 +223,25 @@ def test_rotation_rejects_already_revoked_key():
 
     with pytest.raises(ValueError, match="already revoked"):
         prepare_tenant_key_rotation(session, key_id=old_key.id, replacement_name="replacement")
+
+
+def test_deactivating_tenant_suspends_all_keys_and_reactivation_restores_them():
+    raw_key = "cmp_live_abc123.secret-value"
+    tenant = SimpleNamespace(id="nbfc-a", is_active=True, applicability_company_id=None)
+    api_key = make_key(raw_key)
+    session = FakeSession(tenant=tenant, api_key=api_key)
+
+    set_tenant_active(session, tenant_id="nbfc-a", is_active=False)
+    assert authenticate_api_key(session, raw_key) is None
+    assert api_key.revoked_at is None
+
+    set_tenant_active(session, tenant_id="nbfc-a", is_active=True)
+    assert authenticate_api_key(session, raw_key) is not None
+    assert api_key.revoked_at is None
+    # Two status transitions plus the successful authentication usage timestamp.
+    assert session.commit_count == 3
+
+
+def test_tenant_activation_control_rejects_unknown_tenant():
+    with pytest.raises(ValueError, match="Tenant not found"):
+        set_tenant_active(FakeSession(), tenant_id="missing", is_active=False)

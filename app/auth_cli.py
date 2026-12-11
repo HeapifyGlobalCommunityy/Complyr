@@ -11,7 +11,12 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.authorization import SCOPE_CATALOG
-from app.auth import create_tenant_key, link_tenant_to_applicability_profile, prepare_tenant_key_rotation
+from app.auth import (
+    create_tenant_key,
+    link_tenant_to_applicability_profile,
+    prepare_tenant_key_rotation,
+    set_tenant_active,
+)
 from app.db import SessionLocal, init_db
 from app.models import APIKey, TenantOrganization
 
@@ -76,6 +81,12 @@ def main() -> None:
     )
     link_profile.add_argument("--tenant-id", required=True)
     link_profile.add_argument("--company-id", required=True)
+
+    deactivate = commands.add_parser("deactivate-tenant", help="Suspend all API keys for an NBFC tenant")
+    deactivate.add_argument("--tenant-id", required=True)
+
+    activate = commands.add_parser("activate-tenant", help="Restore authentication for an active NBFC tenant")
+    activate.add_argument("--tenant-id", required=True)
 
     args = parser.parse_args()
     init_db()
@@ -151,7 +162,7 @@ def main() -> None:
                     f"\t{state}\t{_timestamp(key.created_at)}\t{_timestamp(key.expires_at)}"
                     f"\t{_timestamp(key.last_used_at)}\t{_timestamp(key.revoked_at)}"
                 )
-        else:
+        elif args.command == "link-applicability-profile":
             try:
                 link_tenant_to_applicability_profile(
                     session,
@@ -161,6 +172,15 @@ def main() -> None:
             except ValueError as exc:
                 parser.error(str(exc))
             print(f"Linked tenant {args.tenant_id} to Applicability profile {args.company_id}.")
+        else:
+            is_active = args.command == "activate-tenant"
+            try:
+                tenant = set_tenant_active(session, tenant_id=args.tenant_id, is_active=is_active)
+            except ValueError as exc:
+                parser.error(str(exc))
+            state = "active" if tenant.is_active else "inactive"
+            key_state = "accepted" if tenant.is_active else "rejected"
+            print(f"Tenant {tenant.id} is {state}; its API keys are {key_state} unless individually expired or revoked.")
 
 
 if __name__ == "__main__":
