@@ -18,13 +18,14 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
+import httpx
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from compli_core.db.database import init_database
-from compli_core.db.repository import ComplyrRepository
+from compli_core.db.repository import ComplyrRepository, _tenant_context
 from compli_core.db.seed_data import seed_database
 from compli_core.decision_engine.engine import ApplicabilityDecisionEngine
 from compli_core.utils.pdf_extractor import RegulatoryTextExtractor
@@ -42,6 +43,57 @@ app = FastAPI(
     redoc_url="/redoc",
     openapi_url="/openapi.json"
 )
+
+# All authenticated profile and assessment access is scoped to the tenant
+# returned by the unified API's shared API-key validator.
+@app.middleware("http")
+async def tenant_api_key_authentication(request: Request, call_next):
+    public_paths = {"/health", "/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"}
+    if request.url.path in public_paths or request.url.path.startswith("/static/") or request.method == "OPTIONS":
+        return await call_next(request)
+
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, raw_key = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not raw_key:
+        return JSONResponse({"detail": "A valid Complyr API key is required"}, status_code=401,
+                            headers={"WWW-Authenticate": "Bearer"})
+    if request.method not in {"GET", "HEAD"}:
+        return JSONResponse({"detail": "This API key has read-only access"}, status_code=403)
+
+    auth_url = os.getenv("COMPLYR_AUTH_URL", "http://api:8000/internal/auth/me")
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get(auth_url, headers={"Authorization": f"Bearer {raw_key}"})
+    except httpx.HTTPError:
+        return JSONResponse({"detail": "Authentication service is unavailable"}, status_code=503)
+
+    if response.status_code in {401, 403}:
+        try:
+            detail = response.json().get("detail", "Invalid API key")
+        except (ValueError, AttributeError):
+            detail = "Invalid API key"
+        return JSONResponse({"detail": detail}, status_code=response.status_code,
+                            headers={"WWW-Authenticate": "Bearer"} if response.status_code == 401 else None)
+    if response.is_error:
+        return JSONResponse({"detail": "Authentication service is unavailable"}, status_code=503)
+
+    try:
+        principal = response.json()
+        tenant_id = principal["tenant_id"]
+        permission = principal["permission"]
+    except (ValueError, KeyError, TypeError):
+        return JSONResponse({"detail": "Authentication service returned an invalid response"}, status_code=503)
+    if permission != "read_only":
+        return JSONResponse({"detail": "Unsupported API key permission"}, status_code=403)
+
+    token = _tenant_context.set(tenant_id)
+    request.state.tenant_id = tenant_id
+    try:
+        if ComplyrRepository.get_company(tenant_id) is None:
+            return JSONResponse({"detail": "No Applicability profile is linked to this NBFC tenant"}, status_code=403)
+        return await call_next(request)
+    finally:
+        _tenant_context.reset(token)
 
 # Add Flask-compatible path property on Starlette Request for template compatibility
 if not hasattr(Request, "path"):

@@ -12,7 +12,7 @@ All five initial cohort PRs (#1–#5) are merged into `main`. This README docume
 |---|---|---|---|
 | **1. Ingestion Agent** (`app/`) | §5.1.1, Workstream 1 | **Done** | Wired in `app/main.py` & `app/db.py` (Docker) |
 | **2. Semantic Diff Agent** (`app/semantic_diff/`) | §5.1.2, Workstream 2 | **Done** | Wired in `app/main.py` (`/diff/*`) & `app/db.py` |
-| **3. Applicability & Impact Agents** (`Applicability-Agent/`) | §5.1.3–4, Workstream 2 | **Done (v1)** | Standalone FastAPI + SQLite + Jinja2 UI (not yet wired to main Postgres/API) |
+| **3. Applicability & Impact Agents** (`Applicability-Agent/`) | §5.1.3–4, Workstream 2 | **Done (v1)** | Standalone FastAPI + SQLite; uses unified API-key validation and tenant-scoped profiles |
 | **4. Verifier Agent** (`verifier_agent/`) | §5.1.5, Workstream 3 | **Done (core)** | Standalone router + protocol ports (needs Postgres `CorpusRepo` / `TenantGraphRepo` adapters & mounting) |
 | **5. Remediation & Human Review Agents** (`team3_remediation/`) | §5.1.6 & §5.1.8 | **Done (core)** | Standalone router + in-memory store (needs DB persistence & mounting into `app/main.py`) |
 | **6. Audit Agent & Evidence Vault** | §5.1.7, Workstream 5 | **Partial** | SHA-256 plan/decision hashing exists in `team3_remediation/human_review.py`; full regulator-ready Evidence Vault & export packs not built |
@@ -132,6 +132,13 @@ docker compose up --build -d
   docker compose exec api python -m app.auth_cli revoke-key --key-id <key-id>
   ```
   Send the returned secret as `Authorization: Bearer <api-key>`. `X-Tenant-ID` is ignored. Human login and user roles are not part of this initial slice.
+- **Applicability API (port 8001):** it validates the same bearer key through the unified API and scopes profiles and assessments to the tenant. The tenant ID must equal the SQLite company profile ID (for example, `nbfc-demo-01`); a tenant without a matching profile receives `403`. Regulations are shared reference data. The service uses `COMPLYR_AUTH_URL` (Docker Compose sets it to `http://api:8000/internal/auth/me`). For a local `python run.py` process, set it to `http://localhost:8000/internal/auth/me`. Example demo key:
+  ```powershell
+  docker compose exec api python -m app.auth_cli create-key --tenant-id nbfc-demo-01 --tenant-name "NovaFin Digital Credit Ltd (Demo)" --key-name applicability-demo
+  $apiKey = "<paste the returned key>"
+  Invoke-RestMethod http://localhost:8001/api/companies -Headers @{ Authorization = "Bearer $apiKey" }
+  ```
+  Applicability writes are also blocked for these read-only keys.
 - Manual PDF import (if RBI returns a verification page):
   ```powershell
   docker compose exec worker python -m app.local_import `

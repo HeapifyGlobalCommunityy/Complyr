@@ -93,6 +93,20 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/internal/auth/me", include_in_schema=False)
+def authenticated_principal(request: Request):
+    """Return the principal authenticated by this request's bearer key.
+
+    Used by the Applicability sidecar so both services validate the same key
+    against the same PostgreSQL key store.
+    """
+    return {
+        "tenant_id": request.state.tenant_id,
+        "api_key_id": request.state.api_key_id,
+        "permission": request.state.permission,
+    }
+
+
 @app.post("/crawl")
 def start_crawl():
     task = celery_app.send_task("app.tasks.crawl_rbi_task")
