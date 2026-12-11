@@ -13,7 +13,7 @@ from typing import List, Dict, Any, Optional
 from compli_core.db.database import get_db_connection
 
 
-_tenant_context: ContextVar[Optional[str]] = ContextVar("applicability_tenant", default=None)
+_company_scope: ContextVar[Optional[str]] = ContextVar("applicability_company_scope", default=None)
 
 
 class ComplyrRepository:
@@ -27,18 +27,18 @@ class ComplyrRepository:
     @staticmethod
     def get_companies() -> List[Dict[str, Any]]:
         conn = get_db_connection()
-        tenant_id = _tenant_context.get()
-        if tenant_id is None:
+        company_scope = _company_scope.get()
+        if company_scope is None:
             rows = conn.execute("SELECT * FROM companies ORDER BY name ASC").fetchall()
         else:
-            rows = conn.execute("SELECT * FROM companies WHERE id = ? ORDER BY name ASC", (tenant_id,)).fetchall()
+            rows = conn.execute("SELECT * FROM companies WHERE id = ? ORDER BY name ASC", (company_scope,)).fetchall()
         conn.close()
         return [ComplyrRepository._row_to_company(r) for r in rows]
 
     @staticmethod
     def get_company(company_id: str) -> Optional[Dict[str, Any]]:
-        tenant_id = _tenant_context.get()
-        if tenant_id is not None and company_id != tenant_id:
+        company_scope = _company_scope.get()
+        if company_scope is not None and company_id != company_scope:
             return None
         conn = get_db_connection()
         row = conn.execute("SELECT * FROM companies WHERE id = ?", (company_id,)).fetchone()
@@ -49,6 +49,9 @@ class ComplyrRepository:
 
     @staticmethod
     def create_company(data: Dict[str, Any]) -> Dict[str, Any]:
+        company_scope = _company_scope.get()
+        if company_scope is not None and data.get("id") != company_scope:
+            raise PermissionError("Company profile ID does not match the linked tenant profile")
         conn = get_db_connection()
         try:
             now = datetime.now(timezone.utc).isoformat()
@@ -271,8 +274,8 @@ class ComplyrRepository:
     # -------------------------------------------------------------------------
     @staticmethod
     def save_assessment(assessment_data: Dict[str, Any]) -> Dict[str, Any]:
-        tenant_id = _tenant_context.get()
-        if tenant_id is not None and assessment_data.get("company_id") != tenant_id:
+        company_scope = _company_scope.get()
+        if company_scope is not None and assessment_data.get("company_id") != company_scope:
             raise ValueError("Assessment company does not match authenticated tenant")
         conn = get_db_connection()
         try:
@@ -323,22 +326,22 @@ class ComplyrRepository:
     @staticmethod
     def get_assessments() -> List[Dict[str, Any]]:
         conn = get_db_connection()
-        tenant_id = _tenant_context.get()
-        if tenant_id is None:
+        company_scope = _company_scope.get()
+        if company_scope is None:
             rows = conn.execute("SELECT * FROM assessments ORDER BY assessed_at DESC").fetchall()
         else:
-            rows = conn.execute("SELECT * FROM assessments WHERE company_id = ? ORDER BY assessed_at DESC", (tenant_id,)).fetchall()
+            rows = conn.execute("SELECT * FROM assessments WHERE company_id = ? ORDER BY assessed_at DESC", (company_scope,)).fetchall()
         conn.close()
         return [ComplyrRepository._row_to_assessment(r) for r in rows]
 
     @staticmethod
     def get_assessment(assessment_id: str) -> Optional[Dict[str, Any]]:
         conn = get_db_connection()
-        tenant_id = _tenant_context.get()
-        if tenant_id is None:
+        company_scope = _company_scope.get()
+        if company_scope is None:
             row = conn.execute("SELECT * FROM assessments WHERE assessment_id = ?", (assessment_id,)).fetchone()
         else:
-            row = conn.execute("SELECT * FROM assessments WHERE assessment_id = ? AND company_id = ?", (assessment_id, tenant_id)).fetchone()
+            row = conn.execute("SELECT * FROM assessments WHERE assessment_id = ? AND company_id = ?", (assessment_id, company_scope)).fetchone()
         conn.close()
         if not row:
             return None
@@ -346,8 +349,8 @@ class ComplyrRepository:
 
     @staticmethod
     def get_assessments_for_company(company_id: str) -> List[Dict[str, Any]]:
-        tenant_id = _tenant_context.get()
-        if tenant_id is not None and company_id != tenant_id:
+        company_scope = _company_scope.get()
+        if company_scope is not None and company_id != company_scope:
             return []
         conn = get_db_connection()
         rows = conn.execute("SELECT * FROM assessments WHERE company_id = ? ORDER BY assessed_at DESC", (company_id,)).fetchall()
@@ -358,26 +361,34 @@ class ComplyrRepository:
     def submit_human_review(assessment_id: str, reviewer_name: str, reviewer_comments: str, final_status: Optional[str] = None) -> Optional[Dict[str, Any]]:
         conn = get_db_connection()
         now = datetime.now(timezone.utc).isoformat()
+        company_scope = _company_scope.get()
+        where = "assessment_id = ?"
+        params = [assessment_id]
+        if company_scope is not None:
+            where += " AND company_id = ?"
+            params.append(company_scope)
         
         if final_status:
-            conn.execute("""
+            query = f"""
             UPDATE assessments SET
                 status = ?,
                 human_review_status = 'REVIEWED',
                 reviewer_name = ?,
                 reviewer_comments = ?,
                 reviewed_at = ?
-            WHERE assessment_id = ?
-            """, (final_status, reviewer_name, reviewer_comments, now, assessment_id))
+            WHERE {where}
+            """
+            conn.execute(query, (final_status, reviewer_name, reviewer_comments, now, *params))
         else:
-            conn.execute("""
+            query = f"""
             UPDATE assessments SET
                 human_review_status = 'REVIEWED',
                 reviewer_name = ?,
                 reviewer_comments = ?,
                 reviewed_at = ?
-            WHERE assessment_id = ?
-            """, (reviewer_name, reviewer_comments, now, assessment_id))
+            WHERE {where}
+            """
+            conn.execute(query, (reviewer_name, reviewer_comments, now, *params))
         
         conn.commit()
         conn.close()
@@ -386,8 +397,8 @@ class ComplyrRepository:
     @staticmethod
     def get_pending_reviews() -> List[Dict[str, Any]]:
         conn = get_db_connection()
-        tenant_id = _tenant_context.get()
-        if tenant_id is None:
+        company_scope = _company_scope.get()
+        if company_scope is None:
             rows = conn.execute("""
         SELECT * FROM assessments 
         WHERE human_review_required = 1 AND human_review_status != 'REVIEWED'
@@ -398,7 +409,7 @@ class ComplyrRepository:
         SELECT * FROM assessments
         WHERE company_id = ? AND human_review_required = 1 AND human_review_status != 'REVIEWED'
         ORDER BY assessed_at DESC
-        """, (tenant_id,)).fetchall()
+        """, (company_scope,)).fetchall()
         conn.close()
         return [ComplyrRepository._row_to_assessment(r) for r in rows]
 

@@ -25,7 +25,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from compli_core.db.database import init_database
-from compli_core.db.repository import ComplyrRepository, _tenant_context
+from compli_core.db.repository import ComplyrRepository, _company_scope
 from compli_core.db.seed_data import seed_database
 from compli_core.decision_engine.engine import ApplicabilityDecisionEngine
 from compli_core.utils.pdf_extractor import RegulatoryTextExtractor
@@ -77,22 +77,26 @@ async def tenant_api_key_authentication(request: Request, call_next):
     try:
         principal = response.json()
         tenant_id = principal["tenant_id"]
+        company_id = principal.get("applicability_company_id")
         scopes = principal["scopes"]
     except (ValueError, KeyError, TypeError):
         return JSONResponse({"detail": "Authentication service returned an invalid response"}, status_code=503)
     required_scope = "applicability:read" if request.method in {"GET", "HEAD"} else "applicability:write"
     if not isinstance(scopes, list) or required_scope not in scopes:
         return JSONResponse({"detail": f"API key lacks required scope: {required_scope}"}, status_code=403)
+    if not company_id:
+        return JSONResponse({"detail": "No Applicability profile is linked to this NBFC tenant"}, status_code=403)
 
-    token = _tenant_context.set(tenant_id)
+    token = _company_scope.set(company_id)
     request.state.tenant_id = tenant_id
+    request.state.applicability_company_id = company_id
     request.state.scopes = scopes
     try:
-        if ComplyrRepository.get_company(tenant_id) is None:
+        if ComplyrRepository.get_company(company_id) is None:
             return JSONResponse({"detail": "No Applicability profile is linked to this NBFC tenant"}, status_code=403)
         return await call_next(request)
     finally:
-        _tenant_context.reset(token)
+        _company_scope.reset(token)
 
 # Add Flask-compatible path property on Starlette Request for template compatibility
 if not hasattr(Request, "path"):
@@ -331,7 +335,10 @@ def profiles_create(
         "business_activities": ["digital_lending"] if digital_lending else ["branch_based_lending"]
     }
 
-    ComplyrRepository.create_company(data)
+    try:
+        ComplyrRepository.create_company(data)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     return RedirectResponse(url="/profiles", status_code=status.HTTP_303_SEE_OTHER)
 
 
@@ -669,7 +676,10 @@ def api_get_companies():
 def api_create_company(company: CompanyCreateSchema):
     """Programmatically register a new NBFC company profile."""
     data = company.model_dump()
-    created = ComplyrRepository.create_company(data)
+    try:
+        created = ComplyrRepository.create_company(data)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=created)
 
 

@@ -134,9 +134,11 @@ docker compose up --build -d
   docker compose exec api python -m app.auth_cli revoke-key --key-id <key-id>
   ```
   Repeat `--scope` to grant specific access; omitting it keeps the key read-only. Available scopes are `documents:read/write`, `ingestion:read/write`, `pipeline:read/write`, `diff:read/write`, `verification:read/write`, `remediation:read/write`, `orchestration:read/write`, and `applicability:read/write`. Send the returned secret as `Authorization: Bearer <api-key>`. `X-Tenant-ID` is ignored. Human login and user roles are not part of this initial slice.
-- **Applicability API (port 8001):** it validates the same bearer key through the unified API and scopes profiles and assessments to the tenant. The tenant ID must equal the SQLite company profile ID (for example, `nbfc-demo-01`); a tenant without a matching profile receives `403`. Regulations are shared reference data. The service uses `COMPLYR_AUTH_URL` (Docker Compose sets it to `http://api:8000/internal/auth/me`). For a local `python run.py` process, set it to `http://localhost:8000/internal/auth/me`. Example demo key:
+- **Applicability API (port 8001):** it validates the same bearer key through the unified API and scopes profiles and assessments using an explicit tenant-to-profile mapping. The profile ID may differ from the tenant ID; a missing or invalid mapping receives `403`. The mapping is stored as `applicability_company_id` on the tenant. Existing tenants are backfilled to their previous same-ID profile mapping. Regulations are shared reference data. The service uses `COMPLYR_AUTH_URL` (Docker Compose sets it to `http://api:8000/internal/auth/me`). For a local `python run.py` process, set it to `http://localhost:8000/internal/auth/me`. Example demo key:
   ```powershell
-  docker compose exec api python -m app.auth_cli create-key --tenant-id nbfc-demo-01 --tenant-name "NovaFin Digital Credit Ltd (Demo)" --key-name applicability-demo
+  docker compose exec api python -m app.auth_cli create-key --tenant-id novafin-tenant --tenant-name "NovaFin Digital Credit Ltd (Demo)" --applicability-company-id nbfc-demo-01 --key-name applicability-demo
+  # For an existing tenant, set or correct its profile mapping explicitly:
+  docker compose exec api python -m app.auth_cli link-applicability-profile --tenant-id novafin-tenant --company-id nbfc-demo-01
   $apiKey = "<paste the returned key>"
   Invoke-RestMethod http://localhost:8001/api/companies -Headers @{ Authorization = "Bearer $apiKey" }
   ```
@@ -165,6 +167,14 @@ pytest team3_remediation/test_remediation.py -v
 
 # Semantic Diff unit tests
 pytest app/semantic_diff/test_engine.py -v
+```
+
+### Authentication and Tenant Isolation Tests
+
+Run these from the repository root:
+
+```powershell
+python -m pytest tests/test_auth.py tests/test_authorization.py tests/test_auth_middleware.py Applicability-Agent/tests/test_repository_tenant_scope.py -v
 ```
 
 ---

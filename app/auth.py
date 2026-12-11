@@ -20,6 +20,7 @@ KEY_PREFIX = "cmp_live_"
 class AuthenticatedAPIKey:
     key_id: str
     tenant_id: str
+    applicability_company_id: str | None
     permission: str
     scopes: tuple[str, ...]
 
@@ -28,6 +29,32 @@ def digest_key(raw_key: str) -> str:
     # Keys contain 256 bits of random secret material, so a fast digest is safe
     # against guessing and allows verification without storing the credential.
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def link_tenant_to_applicability_profile(
+    session: Session,
+    *,
+    tenant_id: str,
+    applicability_company_id: str,
+) -> None:
+    applicability_company_id = applicability_company_id.strip()
+    if not applicability_company_id:
+        raise ValueError("Applicability company ID cannot be empty")
+    tenant = session.get(TenantOrganization, tenant_id)
+    if tenant is None:
+        raise ValueError("Tenant not found")
+    if not tenant.is_active:
+        raise ValueError("Tenant is inactive")
+    linked_tenant_id = session.scalar(
+        select(TenantOrganization.id).where(
+            TenantOrganization.applicability_company_id == applicability_company_id,
+            TenantOrganization.id != tenant_id,
+        )
+    )
+    if linked_tenant_id is not None:
+        raise ValueError("Applicability profile is already linked to another tenant")
+    tenant.applicability_company_id = applicability_company_id
+    session.commit()
 
 
 def create_tenant_key(
@@ -40,7 +67,12 @@ def create_tenant_key(
     expires_at: datetime | None = None,
     created_by: str | None = None,
     scopes: list[str] | tuple[str, ...] | None = None,
+    applicability_company_id: str | None = None,
 ) -> str:
+    if applicability_company_id is not None:
+        applicability_company_id = applicability_company_id.strip()
+        if not applicability_company_id:
+            raise ValueError("Applicability company ID cannot be empty")
     selected_scopes = tuple(sorted(set(scopes if scopes is not None else DEFAULT_READ_SCOPES)))
     unknown_scopes = set(selected_scopes) - SCOPE_CATALOG
     if unknown_scopes:
@@ -52,11 +84,17 @@ def create_tenant_key(
             id=tenant_id,
             name=tenant_name,
             registration_number=registration_number,
+            applicability_company_id=applicability_company_id,
         )
         session.add(tenant)
         session.flush()
     elif not tenant.is_active:
         raise ValueError("Tenant is inactive")
+    elif applicability_company_id is not None:
+        current_profile_id = getattr(tenant, "applicability_company_id", None)
+        if current_profile_id not in (None, applicability_company_id):
+            raise ValueError("Tenant is already linked to a different Applicability profile")
+        tenant.applicability_company_id = applicability_company_id
 
     key_id = secrets.token_hex(8)
     raw_key = f"{KEY_PREFIX}{key_id}.{secrets.token_urlsafe(32)}"
@@ -96,4 +134,10 @@ def authenticate_api_key(session: Session, raw_key: str) -> AuthenticatedAPIKey 
     session.commit()
     stored_scopes = getattr(api_key, "scopes", None)
     scopes = tuple(DEFAULT_READ_SCOPES if stored_scopes is None else stored_scopes)
-    return AuthenticatedAPIKey(api_key.id, tenant.id, api_key.permission, scopes)
+    return AuthenticatedAPIKey(
+        api_key.id,
+        tenant.id,
+        getattr(tenant, "applicability_company_id", None),
+        api_key.permission,
+        scopes,
+    )

@@ -51,6 +51,7 @@ async def authenticate_scoped_request(request: Request, call_next):
         )
 
     request.state.tenant_id = principal.tenant_id
+    request.state.applicability_company_id = principal.applicability_company_id
     request.state.api_key_id = principal.key_id
     request.state.permission = principal.permission
     request.state.scopes = principal.scopes

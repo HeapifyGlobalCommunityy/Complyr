@@ -71,6 +71,7 @@ def authenticated_principal(request: Request):
     """
     return {
         "tenant_id": request.state.tenant_id,
+        "applicability_company_id": request.state.applicability_company_id,
         "api_key_id": request.state.api_key_id,
         "permission": request.state.permission,
         "scopes": list(request.state.scopes),

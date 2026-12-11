@@ -15,10 +15,17 @@ def now_utc():
 class TenantOrganization(Base):
     """Customer organization boundary. For this MVP each tenant represents one NBFC."""
     __tablename__ = "tenant_organizations"
+    __table_args__ = (
+        UniqueConstraint(
+            "applicability_company_id",
+            name="uq_tenant_organizations_applicability_company_id",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(100), primary_key=True)
     name: Mapped[str] = mapped_column(String(300))
     registration_number: Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True)
+    applicability_company_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 

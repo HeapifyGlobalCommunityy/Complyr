@@ -1,7 +1,15 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from app.auth import authenticate_api_key, create_tenant_key, digest_key
+import pytest
+
+from app.authorization import DEFAULT_READ_SCOPES
+from app.auth import (
+    authenticate_api_key,
+    create_tenant_key,
+    digest_key,
+    link_tenant_to_applicability_profile,
+)
 from app.models import APIKey, TenantOrganization
 
 
@@ -65,6 +73,7 @@ def test_create_tenant_key_stores_only_digest_and_is_read_only():
     assert raw_key != key.secret_hash
     assert key.permission == "read_only"
     assert key.tenant_id == "nbfc-a"
+    assert tuple(key.scopes) == DEFAULT_READ_SCOPES
 
 
 def test_authentication_resolves_tenant_from_valid_key():
@@ -79,6 +88,72 @@ def test_authentication_resolves_tenant_from_valid_key():
     assert principal is not None
     assert principal.tenant_id == "nbfc-a"
     assert principal.permission == "read_only"
+    assert principal.applicability_company_id is None
+    assert principal.scopes == DEFAULT_READ_SCOPES
+
+
+def test_create_key_stores_explicit_profile_mapping_and_scopes():
+    session = FakeSession()
+    raw_key = create_tenant_key(
+        session,
+        tenant_id="auth-tenant-a",
+        tenant_name="Example Finance Ltd",
+        key_name="applicability integration",
+        applicability_company_id="profile-novafin",
+        scopes=["applicability:read", "applicability:write"],
+    )
+
+    principal = authenticate_api_key(session, raw_key)
+
+    assert session.tenant.applicability_company_id == "profile-novafin"
+    assert principal.applicability_company_id == "profile-novafin"
+    assert principal.scopes == ("applicability:read", "applicability:write")
+    assert principal.permission == "scoped"
+
+
+def test_existing_tenant_cannot_be_silently_remapped():
+    session = FakeSession(tenant=SimpleNamespace(
+        id="auth-tenant-a", name="Example Finance Ltd", is_active=True,
+        applicability_company_id="profile-a",
+    ))
+
+    with pytest.raises(ValueError, match="already linked"):
+        create_tenant_key(
+            session,
+            tenant_id="auth-tenant-a",
+            tenant_name="Example Finance Ltd",
+            key_name="wrong-profile",
+            applicability_company_id="profile-b",
+        )
+
+
+def test_operator_can_explicitly_link_existing_tenant_to_another_profile():
+    tenant = SimpleNamespace(
+        id="auth-tenant-a",
+        name="Example Finance Ltd",
+        is_active=True,
+        applicability_company_id="auth-tenant-a",
+    )
+    session = FakeSession(tenant=tenant)
+
+    link_tenant_to_applicability_profile(
+        session,
+        tenant_id="auth-tenant-a",
+        applicability_company_id="profile-novafin",
+    )
+
+    assert tenant.applicability_company_id == "profile-novafin"
+
+
+def test_create_key_rejects_unknown_scope():
+    with pytest.raises(ValueError, match="Unknown API key scope"):
+        create_tenant_key(
+            FakeSession(),
+            tenant_id="nbfc-a",
+            tenant_name="Example Finance Ltd",
+            key_name="invalid-scope",
+            scopes=["superuser"],
+        )
 
 
 def test_authentication_rejects_tampered_expired_revoked_and_inactive_keys():

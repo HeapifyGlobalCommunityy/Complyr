@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.authorization import SCOPE_CATALOG
-from app.auth import create_tenant_key
+from app.auth import create_tenant_key, link_tenant_to_applicability_profile
 from app.db import SessionLocal, init_db
 from app.models import APIKey, TenantOrganization
 
@@ -24,6 +24,10 @@ def main() -> None:
     create.add_argument("--tenant-id", required=True)
     create.add_argument("--tenant-name", required=True)
     create.add_argument("--registration-number")
+    create.add_argument(
+        "--applicability-company-id",
+        help="Explicit SQLite company profile linked to this tenant for the Applicability service",
+    )
     create.add_argument("--key-name", required=True)
     create.add_argument("--created-by", help="Operator identifier for the provisioning audit trail")
     create.add_argument("--expires-in-days", type=int)
@@ -39,6 +43,13 @@ def main() -> None:
 
     list_keys = commands.add_parser("list-keys", help="List key metadata without secrets")
     list_keys.add_argument("--tenant-id", required=True)
+
+    link_profile = commands.add_parser(
+        "link-applicability-profile",
+        help="Set or correct a tenant's linked Applicability company profile",
+    )
+    link_profile.add_argument("--tenant-id", required=True)
+    link_profile.add_argument("--company-id", required=True)
 
     args = parser.parse_args()
     init_db()
@@ -60,6 +71,7 @@ def main() -> None:
                 created_by=args.created_by,
                 expires_at=expires_at,
                 scopes=args.scope,
+                applicability_company_id=args.applicability_company_id,
             )
             print("API key (shown once):")
             print(raw_key)
@@ -72,7 +84,7 @@ def main() -> None:
                 key.revoked_at = datetime.now(timezone.utc)
                 session.commit()
             print(f"Revoked key {key.id} for tenant {key.tenant_id}.")
-        else:
+        elif args.command == "list-keys":
             tenant = session.get(TenantOrganization, args.tenant_id)
             if tenant is None:
                 parser.error("Tenant not found")
@@ -83,7 +95,18 @@ def main() -> None:
                 state = "revoked" if key.revoked_at else "active"
                 stored_scopes = getattr(key, "scopes", None)
                 scopes = ",".join(stored_scopes if stored_scopes is not None else [])
-                print(f"{key.id}\t{key.name}\t{key.permission}\t{scopes}\t{state}\t{key.created_at.isoformat()}")
+                profile_id = tenant.applicability_company_id or "-"
+                print(f"{key.id}\t{key.name}\t{key.permission}\t{scopes}\t{profile_id}\t{state}\t{key.created_at.isoformat()}")
+        else:
+            try:
+                link_tenant_to_applicability_profile(
+                    session,
+                    tenant_id=args.tenant_id,
+                    applicability_company_id=args.company_id,
+                )
+            except ValueError as exc:
+                parser.error(str(exc))
+            print(f"Linked tenant {args.tenant_id} to Applicability profile {args.company_id}.")
 
 
 if __name__ == "__main__":
