@@ -131,6 +131,7 @@ docker compose up --build -d
   # A narrowly scoped key that can read documents and run semantic comparisons:
   docker compose exec api python -m app.auth_cli create-key --tenant-id acme-finance --tenant-name "Acme Finance" --key-name diff-integration --scope documents:read --scope diff:read --scope diff:write
   docker compose exec api python -m app.auth_cli list-keys --tenant-id acme-finance
+  docker compose exec api python -m app.auth_cli list-tenants
   docker compose exec api python -m app.auth_cli revoke-key --key-id <key-id>
   # Suspend/reactivate an NBFC tenant without destroying its keys:
   docker compose exec api python -m app.auth_cli deactivate-tenant --tenant-id acme-finance
@@ -142,6 +143,15 @@ docker compose up --build -d
   `list-keys` shows each key's state (`active`, `expired`, or `revoked`), creation/expiration time, last successful use, and revocation time. Successful authenticated requests update `last_used_at`; rejected requests do not. Revocation is timestamped and repeated revocation leaves the original timestamp intact.
   `rotate-key` preserves the tenant, scopes, and Applicability profile mapping while leaving the old key active. The replacement secret is displayed once. Verify it with the client, then run `revoke-key --key-id <old-key-id>` to finish the rotation; if verification fails, the old key remains usable.
   Tenant deactivation immediately causes authentication to reject all its keys, without revoking them. Reactivation restores keys that are not individually expired or revoked. These operator commands are idempotent.
+
+#### Production API key handling
+
+- **Who creates keys:** a designated Complyr platform operator provisions tenant-bound integration keys after the NBFC is onboarded and its tenant/profile mapping is confirmed. The NBFC's named technical contact receives the secret through an approved secure channel. Human user accounts and roles are a separate future feature; do not use shared API keys as a substitute for individual human identities.
+- **Who holds keys:** the NBFC's integration service should use the credential. Store it in that service's deployment secret manager (for example, a cloud secret manager or an orchestrator secret store) and grant access only to the runtime identity that needs it. Keep a separate operator-controlled recovery record for the key ID and owning integration, never for the raw secret.
+- **Provisioning:** use `create-key` with only the required `--scope` values and an explicit `--expires-in-days` suitable for the integration's renewal process. The current CLI prints the secret once in its terminal output; run it only in a restricted operator environment, avoid session recording or copied terminal logs, and transfer the value directly into the approved secret manager. Do not put raw keys in source code, `.env` files committed to a repository, tickets, chat, shell history, screenshots, or monitoring logs.
+- **Rotation:** create a replacement using `rotate-key`, store and deploy it to the integration, verify successful requests, then revoke the old key. The old key remains usable until the explicit revoke step, so keep the overlap brief and track completion.
+- **Response and review:** use `revoke-key` immediately for suspected exposure; use `deactivate-tenant` for a broader tenant suspension. Review `list-keys` for expiry and last-use details, remove credentials from the secret manager when retired, and keep provisioning/revocation activity in the organization's operator audit process. Never log the Authorization header or raw API key.
+- **Transport:** send keys only over HTTPS in production. Keep test and production credentials separate and use separate tenant/key names to make ownership clear.
 - **Applicability API (port 8001):** it validates the same bearer key through the unified API and scopes profiles and assessments using an explicit tenant-to-profile mapping. The profile ID may differ from the tenant ID; a missing or invalid mapping receives `403`. The mapping is stored as `applicability_company_id` on the tenant. Existing tenants are backfilled to their previous same-ID profile mapping. Regulations are shared reference data. The service uses `COMPLYR_AUTH_URL` (Docker Compose sets it to `http://api:8000/internal/auth/me`). For a local `python run.py` process, set it to `http://localhost:8000/internal/auth/me`. Example demo key:
   ```powershell
   docker compose exec api python -m app.auth_cli create-key --tenant-id novafin-tenant --tenant-name "NovaFin Digital Credit Ltd (Demo)" --applicability-company-id nbfc-demo-01 --key-name applicability-demo

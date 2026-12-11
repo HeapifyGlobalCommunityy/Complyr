@@ -88,11 +88,22 @@ def main() -> None:
     activate = commands.add_parser("activate-tenant", help="Restore authentication for an active NBFC tenant")
     activate.add_argument("--tenant-id", required=True)
 
+    commands.add_parser("list-tenants", help="List NBFC tenants and their access status")
+
     args = parser.parse_args()
     init_db()
 
     with SessionLocal() as session:
-        if args.command == "create-key":
+        if args.command == "list-tenants":
+            tenants = session.scalars(
+                select(TenantOrganization).order_by(TenantOrganization.id)
+            ).all()
+            print("TENANT_ID\tNAME\tSTATUS\tAPPLICABILITY_PROFILE")
+            for tenant in tenants:
+                status = "active" if tenant.is_active else "inactive"
+                profile_id = tenant.applicability_company_id or "-"
+                print(f"{tenant.id}\t{tenant.name}\t{status}\t{profile_id}")
+        elif args.command == "create-key":
             if args.expires_in_days is not None and args.expires_in_days < 1:
                 parser.error("--expires-in-days must be at least 1")
             expires_at = (
