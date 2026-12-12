@@ -26,7 +26,8 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from app.config import settings  # noqa: E402
 from app.db import _ALEMBIC_INI, _PROJECT_ROOT  # noqa: E402
-from app.models import RemediationDecisionRecord  # noqa: E402
+import app.main as main_app  # noqa: E402
+from app.models import Document, DocumentVersion, RemediationDecisionRecord  # noqa: E402
 from team3_remediation import api as remediation_api  # noqa: E402
 from team3_remediation import store  # noqa: E402
 from team3_remediation.remediation_agent import RemediationAgent  # noqa: E402
@@ -150,3 +151,34 @@ def test_api_rejects_invalid_decision_and_double_sign():
     assert client.post(url, json={**body, "decision": "DISPATCHED"}, headers=headers).status_code == 422
     assert client.post(url, json={**body, "decision": "APPROVED"}, headers=headers).status_code == 200
     assert client.post(url, json={**body, "decision": "APPROVED"}, headers=headers).status_code == 409
+
+
+# ---------- item 9: /pipeline/trigger validates before queueing ----------
+def test_pipeline_trigger_validates_document_and_version(test_session, monkeypatch):
+    with test_session() as session:
+        doc_a = Document(source_url="https://rbi.org.in/a.pdf", source_page_url="https://rbi.org.in",
+                         source_name="test", title="Doc A")
+        doc_b = Document(source_url="https://rbi.org.in/b.pdf", source_page_url="https://rbi.org.in",
+                         source_name="test", title="Doc B")
+        session.add_all([doc_a, doc_b])
+        session.flush()
+        ver_a = DocumentVersion(document_id=doc_a.id, sha256="a" * 64, object_key="a.pdf")
+        ver_b = DocumentVersion(document_id=doc_b.id, sha256="b" * 64, object_key="b.pdf")
+        session.add_all([ver_a, ver_b])
+        session.commit()
+
+    queued = []
+    monkeypatch.setattr(main_app, "SessionLocal", test_session)
+    monkeypatch.setattr(main_app.celery_app, "send_task",
+                        lambda name, args: queued.append(args) or type("Task", (), {"id": "t-1"})())
+    client = TestClient(main_app.app)  # not used as a context manager: lifespan (init_db) does not run
+
+    def trigger(document_id, version_id):
+        return client.post(f"/pipeline/trigger?document_id={document_id}&version_id={version_id}").status_code
+
+    assert trigger(999999, ver_a.id) == 404          # unknown document
+    assert trigger(doc_a.id, 999999) == 404          # unknown version
+    assert trigger(doc_a.id, ver_b.id) == 422        # version of another document
+    assert queued == []
+    assert trigger(doc_a.id, ver_a.id) == 202
+    assert queued == [[doc_a.id, ver_a.id, "default"]]
