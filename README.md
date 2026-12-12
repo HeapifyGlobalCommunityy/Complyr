@@ -135,18 +135,23 @@ docker compose up --build -d
 ### 2. Standalone Agent Services & Tests
 ```powershell
 # Applicability Agent UI (standalone SQLite)
-cd Applicability-Agent && pip install -r requirements.txt && python run.py
+Push-Location Applicability-Agent
+python -m pip install -r requirements.txt
+python -m uvicorn web.app:app --reload --port 8001
+Pop-Location
 
 # Verifier Agent API & tests
-cd verifier_agent && uvicorn main:app --reload --port 8001
-pytest verifier_agent/tests/test_verifier.py -v
+Push-Location verifier_agent
+python -m uvicorn main:app --reload --port 8001
+python -m pytest tests/test_verifier.py -v
+Pop-Location
 
 # Remediation Agent API & tests
-uvicorn team3_remediation.api:app --reload --port 8002
-pytest team3_remediation/test_remediation.py -v
+python -m uvicorn team3_remediation.api:app --reload --port 8002
+python -m pytest team3_remediation/test_remediation.py -v
 
 # Semantic Diff unit tests
-pytest app/semantic_diff/test_engine.py -v
+python -m pytest app/semantic_diff/test_engine.py -v
 ```
 
 ---
@@ -159,3 +164,218 @@ pytest app/semantic_diff/test_engine.py -v
 - **PDF & OCR:** PyMuPDF (`fitz`) + Tesseract OCR + Pillow
 - **LLM:** NVIDIA Nemotron-70B (`openai` SDK)
 - **Containers:** Docker & Docker Compose
+# Regulatory & Assessment APIs (local initial implementation)
+
+This module adds tenant-scoped regulation ingestion and compliance assessment APIs to the existing `app/main.py` FastAPI application. It reuses the existing PDF crawler, PDF normalization/OCR, PostgreSQL document/version/chunk tables, filesystem PDF storage, and verifier interfaces. New routes are mounted under `/v1`; Swagger UI remains at `/docs`.
+
+## Architecture and storage
+
+- `regulatory/app_ingestion_adapter.py` calls `app.crawler.process_pdf_content` and maps its stored rows into the API's regulation, clause, and obligation models. The existing files under `app/` that perform ingestion were not modified.
+- `regulatory/corpus_adapter.py` implements the verifier corpus port using the actual `documents`, `document_versions`, and `text_chunks` tables, while restricting document references to the requesting tenant's registration.
+- `regulatory/repositories.py` and `compliance` repositories keep regulation metadata, obligations, jobs, audits, and assessment results in process memory for this initial version.
+- `compliance/applicability.py` selects obligations deterministically. `LocalRuleAssessmentGenerator` only uses stored text and exact citations. The local verifier accepts a regulatory claim only when its normalized wording appears in the cited source. Configure the existing Nemotron client for the existing verifier's LLM-backed claim checks.
+- Extracted obligation candidates are not treated as applicable until their product, journey, customer, NBFC-layer, and outsourcing scope is explicitly confirmed (`scope_confirmed=true`). Unknown scope yields review rather than an applicability guess.
+- Existing PDF bytes remain on disk and source text/chunks remain in PostgreSQL. New API job/result metadata is lost when the API process restarts; use durable repositories before production deployment.
+
+New package layout:
+
+```text
+regulatory/   ingestion service/adapter, verifier corpus adapter, API, models, jobs, repositories
+compliance/   deterministic applicability, assessment generator/service, verifier and retrieval API
+app/main.py   existing FastAPI application; mounts the new routers
+```
+
+## Tenant and source-span assumptions
+
+Endpoints read tenant identity only from `request.state.tenant_id`; request bodies and query parameters cannot select a tenant. The current development middleware fills that state from `X-Tenant-ID`. The authentication workstream should replace that development source with the authenticated user's tenant, as discussed.
+
+Source spans use one-based PDF page numbers and zero-based, half-open Python character offsets into the normalized full text. Pages are joined with two newline characters. A chunk or obligation is exposed only when its text can be matched exactly to that normalized text; ambiguous or invalid legacy offsets are omitted. The existing PDF chunker can emit imperfect offsets around trimmed chunk boundaries, so those records may be omitted.
+
+## Versioning, jobs, and verification
+
+The existing ingestion code hashes original PDF bytes with SHA-256 and deduplicates the same hash for the same source URL. The API maps changed bytes for that source to the next API version and marks the previous API version superseded. Uploaded documents use tenant plus filename as their stable source identity. These API version and status records are currently in memory; PostgreSQL retains the original document versions.
+
+Ingestion jobs progress through `fetch`, `normalize/OCR`, `version`, `extract obligations`, and `index`. Jobs run in the API process. Compliance checks may run synchronously or via `?async=true`; the generic job endpoint reports their status and associated result ID. Checks are stored and hashed as canonical JSON. Failed verification returns `PENDING_REVIEW`, hides the generated impacts and recommendations, and includes failed checks. No result claims that the platform has an official RBI integration or endorsement.
+
+## Endpoints
+
+The routes below are registered in the main FastAPI app (`app.main`). In the local development setup, tenant context comes from the `X-Tenant-ID` header; production authentication should supply the tenant context.
+
+### Regulation ingestion and lookup
+
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/regulations/ingestions` | Start importing a regulation from a JSON `source_url`, JSON `source_id`, or raw PDF bytes. Returns a job ID and status URL. Supports `Idempotency-Key`. |
+| `GET /v1/regulations/ingestions/{job_id}` | Check ingestion status, current stage, progress, and any error. |
+| `GET /v1/regulations` | List regulations with pagination. Filters: `type`, `status`, `date`, `topic`, `nbfc_layer`. |
+| `GET /v1/regulations/{regulation_id}` | Get regulation details and known versions. |
+| `GET /v1/regulations/{regulation_id}/clauses` | Get extracted clauses and obligation candidates. |
+| `GET /v1/jobs/{job_id}` | Get status for an ingestion job or an asynchronous compliance-check job. |
+
+### Compliance checks
+
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/compliance/check` | Run a compliance assessment immediately. Send product, journey, vendor, data elements, customer type, and NBFC layer. Returns the result and a `check_id`. |
+| `POST /v1/compliance/check?async=true` | Queue the same assessment and return HTTP 202 with a `job_id`; use `GET /v1/jobs/{job_id}` to track it. |
+| `GET /v1/compliance/checks/{check_id}` | Retrieve one check's full result. |
+| `GET /v1/compliance/checks` | List checks with pagination. Filters: `status`, `product`, `journey`, `vendor`, `date_from`, `date_to`, `human_review_required`. |
+| `GET /v1/compliance/checks/{check_id}/verification` | Retrieve only the check's verification details, such as verdict, citations, failed checks, and human-review status. |
+
+Example request body for `POST /v1/compliance/check`:
+
+```json
+{
+  "product": "personal_loan_dla",
+  "journey": "onboarding",
+  "vendor": "lsp_abc",
+  "data_elements": ["aadhaar", "pan"],
+  "customer_type": "retail",
+  "nbfc_layer": "middle_layer"
+}
+```
+
+The check result is an assessment based on information available to the project. It is not an official RBI decision. A result that requires human review can be a normal outcome.
+
+### Documents, search, and ingestion operations
+
+| Method and path | Purpose |
+|---|---|
+| `GET /health` | Confirm the API is responding. |
+| `POST /crawl` | Queue the existing background RBI crawl task. |
+| `GET /documents` | List stored documents and their latest version details. Optional `limit` (default 50, maximum 200). |
+| `GET /documents/{document_id}/versions` | List stored versions of one document. |
+| `GET /documents/{document_id}/versions/{version_id}/quality` | Show page-level text/OCR quality signals for a version. |
+| `GET /quality-review` | List pages flagged for possible extraction review. Optional `limit` (default 50, maximum 200). |
+| `GET /search?q={query}` | Search extracted document text. `q` must be at least two characters; optional `limit` (default 10, maximum 50). |
+| `GET /failures` | List unresolved ingestion failures. Optional `limit` (default 50, maximum 200). |
+| `POST /failures/{failure_id}/retry` | Queue a retry for an unresolved ingestion failure; returns HTTP 202. |
+| `POST /failures/{failure_id}/resolve` | Mark an ingestion failure as resolved. |
+
+### Regulatory document comparison
+
+| Method and path | Purpose |
+|---|---|
+| `POST /diff/compare` | Compare a base document version with a newer version. Required query parameters: `base_version_id`, `new_version_id`. Optional page-range parameters let you limit the comparison. |
+| `GET /diff/jobs` | List recent document-comparison jobs. Optional `limit` (default 20, maximum 100). |
+| `GET /diff/jobs/{job_id}` | Retrieve a comparison job and its detected changes. |
+
+### Verification
+
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/verify` | Run the verifier on submitted content and citations. |
+| `POST /v1/verify/citations` | Check a list of citations against the corpus. |
+| `POST /v1/verify/claims` | Check whether submitted claims are supported by the supplied source text and citations. |
+| `GET /v1/verifications/{verification_id}` | Retrieve a saved verification by ID. |
+
+### Remediation and human review
+
+| Method and path | Purpose |
+|---|---|
+| `GET /v1/compliance/remediate/health` | Check that the remediation service is responding. |
+| `POST /v1/compliance/remediate` | Generate a remediation plan for a submitted compliance gap. |
+| `GET /v1/compliance/remediate/{plan_id}` | Retrieve a remediation plan. |
+| `POST /v1/compliance/remediate/{plan_id}/approve` | Record a human reviewer decision and comments. |
+| `GET /v1/compliance/remediate/{plan_id}/dossier` | View the plan's HTML review dossier. |
+
+### Orchestration and end-to-end pipeline
+
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/orchestration/regulatory` | Start a regulatory workflow. |
+| `POST /v1/orchestration/assessments` | Start an assessment workflow. |
+| `GET /v1/orchestration/runs/{workflow_id}` | Check a workflow's current status. |
+| `GET /v1/orchestration/runs/{workflow_id}/history` | View workflow history. |
+| `POST /v1/orchestration/runs/{workflow_id}/resume` | Resume a workflow with a reviewer decision. |
+| `POST /pipeline/trigger?document_id={id}&version_id={id}` | Queue the end-to-end compliance pipeline for a stored document version; returns HTTP 202. |
+| `GET /pipeline/runs` | List recent end-to-end pipeline runs. Optional `limit` (default 20, maximum 100). |
+
+The Applicability Agent also has a separate standalone service and its routes are not registered in this main FastAPI app. The agent service instructions describe how to start it separately.
+
+Successful cross-tenant isolation failures return 404. API errors use `{"error":{"code":"NOT_FOUND","message":"Resource not found","request_id":"req_..."}}`.
+
+## PowerShell examples
+
+```powershell
+$base = 'http://localhost:8000'
+$headers = @{ 'X-Tenant-ID' = 'tenant-a' }
+
+# Trigger ingestion from an existing numeric document ID
+$ingestion = Invoke-RestMethod -Method Post -Uri "$base/v1/regulations/ingestions" `
+  -Headers ($headers + @{ 'Idempotency-Key' = 'import-123' }) -ContentType 'application/json' `
+  -Body '{"source_id":"123"}'
+
+# Or fetch an existing RBI-hosted PDF by URL
+$ingestionUrl = Invoke-RestMethod -Method Post -Uri "$base/v1/regulations/ingestions" `
+  -Headers $headers -ContentType 'application/json' `
+  -Body '{"source_url":"https://www.rbi.org.in/scripts/example.pdf"}'
+
+# Upload a PDF as raw request bytes (the filename is metadata)
+$upload = Invoke-RestMethod -Method Post -Uri "$base/v1/regulations/ingestions?filename=circular.pdf" `
+  -Headers ($headers + @{ 'X-Filename' = 'circular.pdf' }) -ContentType 'application/pdf' `
+  -InFile '.\circular.pdf'
+
+# Ingestion job progress
+Invoke-RestMethod -Method Get -Uri "$base$($ingestion.status_url)" -Headers $headers
+
+# Regulation listing and filters
+Invoke-RestMethod -Method Get -Uri "$base/v1/regulations?page=1&page_size=20&type=circular&status=active" -Headers $headers
+
+# Regulation metadata
+$regulationId = 'rbi:123-v1'
+Invoke-RestMethod -Method Get -Uri "$base/v1/regulations/$regulationId" -Headers $headers
+
+# Clauses and obligation candidates
+Invoke-RestMethod -Method Get -Uri "$base/v1/regulations/$regulationId/clauses" -Headers $headers
+
+# Synchronous compliance check
+$checkBody = @{ product='personal_loan_dla'; journey='onboarding'; vendor='lsp_abc';
+  data_elements=@('aadhaar','pan'); customer_type='retail'; nbfc_layer='middle_layer' } |
+  ConvertTo-Json -Depth 8
+$check = Invoke-RestMethod -Method Post -Uri "$base/v1/compliance/check" `
+  -Headers $headers -ContentType 'application/json' -Body $checkBody
+
+# Asynchronous compliance check
+$asyncJob = Invoke-RestMethod -Method Post -Uri "$base/v1/compliance/check?async=true" `
+  -Headers $headers -ContentType 'application/json' -Body $checkBody
+
+# Retrieve a check
+Invoke-RestMethod -Method Get -Uri "$base/v1/compliance/checks/$($check.check_id)" -Headers $headers
+
+# List checks with filters
+Invoke-RestMethod -Method Get -Uri "$base/v1/compliance/checks?product=personal_loan_dla&page=1&page_size=20" -Headers $headers
+
+# Retrieve verification details
+Invoke-RestMethod -Method Get -Uri "$base/v1/compliance/checks/$($check.check_id)/verification" -Headers $headers
+
+# Retrieve either kind of job
+Invoke-RestMethod -Method Get -Uri "$base/v1/jobs/$($asyncJob.job_id)" -Headers $headers
+```
+
+## Run the server and tests
+
+From Windows PowerShell, with the project requirements installed:
+
+```powershell
+python -m uvicorn app.main:app --reload
+python -m pytest -v
+```
+
+Swagger UI: `http://localhost:8000/docs`.
+
+## Limitations
+
+- Existing ingestion handles PDF, not DOCX or TXT. Uploads to the new endpoint are raw PDF bytes; multipart form uploads are not enabled because `python-multipart` is not in the current requirements.
+- Source URL ingestion is limited to RBI hosts and uses the existing PDF workflow. Tests should inject deterministic local fetchers; no outbound fetch is needed in unit tests.
+- Existing content hashes cover original PDF bytes, not normalized text. Deduplication is scoped to the existing source URL.
+- API regulation metadata, extracted obligation candidates, audit events, check results, and jobs use in-memory repositories. They do not survive restarts or coordinate across multiple API workers.
+- Obligation extraction is a keyword-based candidate pass over exact source sentences, not a validated legal obligation extractor. Candidates are marked as requiring review; no obligation text is invented when source matching fails.
+- Extracted obligations start with unconfirmed applicability scope. The initial API has no human-review endpoint to confirm scope, so these candidates alone do not produce a final applicable-obligation assessment.
+- The API cannot establish source spans for chunks with ambiguous or incorrect legacy offsets and omits them.
+- There is no tenant profile database or full relationship graph in this repository. Assessment applicability uses the request's declared product/journey/customer/layer and tenant graph lookups for verifier entities.
+- The API does not yet connect an evidence vault. Caller-provided flags are not treated as proof, so the current local implementation does not mark obligations compliant based on those flags.
+- The local exact-citation verifier checks literal source support only; it does not perform semantic entailment. A configured verifier LLM enables the existing LLM checks, but the local assessment generator remains deterministic.
+- Async jobs run in-process and can be lost on restart. Production deployment needs durable jobs, results, audit events, and idempotency records.
+- API version/supersession mappings are initially in memory. Existing PostgreSQL document versions remain stored, but API metadata must be moved to a durable repository for production.
+- The existing legacy `/v1/verify` router still uses its existing corpus adapter; the new compliance check path uses `AppCorpusRepo` and tenant-scoped API registrations.
