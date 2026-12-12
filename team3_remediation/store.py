@@ -42,11 +42,11 @@ def save_plan(plan: RemediationPlan, tenant_id: str = "default") -> RemediationP
     return plan
 
 
-def get_plan(plan_id: str) -> Optional[RemediationPlan]:
-    """Load a RemediationPlan from PostgreSQL by ID."""
+def get_plan(plan_id: str, *, tenant_id: str) -> Optional[RemediationPlan]:
+    """Load a RemediationPlan by ID, only if it belongs to tenant_id (no cross-tenant reads)."""
     with SessionLocal() as session:
         rec = session.get(RemediationPlanRecord, plan_id)
-        if rec is None:
+        if rec is None or rec.tenant_id != tenant_id:
             return None
         return RemediationPlan.model_validate(rec.plan_json)
 

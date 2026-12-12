@@ -147,6 +147,7 @@ class PipelineRunRecord(Base):
     base_version_id: Mapped[int | None] = mapped_column(
         ForeignKey("document_versions.id", ondelete="SET NULL"), nullable=True
     )
+    tenant_id: Mapped[str] = mapped_column(String(100), default="default", index=True)
     status: Mapped[str] = mapped_column(String(50), default="PENDING", index=True)
     diff_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     applicability_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

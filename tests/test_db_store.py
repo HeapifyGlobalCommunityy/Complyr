@@ -1,0 +1,152 @@
+"""PostgreSQL persistence tests (Alembic migrations + remediation store).
+
+These need a real, disposable Postgres because the schema uses JSONB/TSVECTOR.
+They are skipped unless COMPLYR_TEST_DATABASE_URL is set, e.g.:
+
+  docker run -d --name complyr-test-pg -e POSTGRES_DB=complyr_test \
+    -e POSTGRES_USER=complyr -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16-alpine
+  COMPLYR_TEST_DATABASE_URL=postgresql+psycopg://complyr:test@localhost:55432/complyr_test pytest tests/test_db_store.py
+
+The database is migrated to head at the start and downgraded to base at the end.
+"""
+import os
+
+import pytest
+
+TEST_DB_URL = os.getenv("COMPLYR_TEST_DATABASE_URL")
+if not TEST_DB_URL:
+    pytest.skip("COMPLYR_TEST_DATABASE_URL not set", allow_module_level=True)
+
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from fastapi import FastAPI, Request  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine, func, inspect, select  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+
+from app.config import settings  # noqa: E402
+from app.db import _ALEMBIC_INI, _PROJECT_ROOT  # noqa: E402
+from app.models import RemediationDecisionRecord  # noqa: E402
+from team3_remediation import api as remediation_api  # noqa: E402
+from team3_remediation import store  # noqa: E402
+from team3_remediation.remediation_agent import RemediationAgent  # noqa: E402
+from team3_remediation.schemas import ImpactAssessmentInput, ReviewStatus, RiskSeverity  # noqa: E402
+
+
+def _alembic_config() -> Config:
+    cfg = Config(_ALEMBIC_INI)
+    cfg.set_main_option("script_location", os.path.join(_PROJECT_ROOT, "alembic"))
+    return cfg
+
+
+@pytest.fixture(scope="module")
+def engine():
+    # alembic/env.py reads settings.database_url, so point it at the test DB for this module only.
+    original_url = settings.database_url
+    settings.database_url = TEST_DB_URL
+    cfg = _alembic_config()
+    command.upgrade(cfg, "head")
+    eng = create_engine(TEST_DB_URL)
+    yield eng
+    eng.dispose()
+    command.downgrade(cfg, "base")
+    settings.database_url = original_url
+
+
+@pytest.fixture(autouse=True)
+def test_session(engine, monkeypatch):
+    # Store functions use the module-level SessionLocal; bind it to the test DB.
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    monkeypatch.setattr(store, "SessionLocal", Session)
+    return Session
+
+
+def _gap(impact_id: str) -> ImpactAssessmentInput:
+    return ImpactAssessmentInput(
+        impact_id=impact_id,
+        regulation_source="RBI Digital Lending Directions 2025",
+        clause_id="Clause 4.2",
+        clause_text="All borrower data must be localized in India.",
+        citations=["rbi:dld:2025#clause-4.2"],
+        nbfc_layer="middle_layer",
+        impacted_product="personal_loan_dla",
+        impacted_journey="onboarding",
+        gap_description="LSP stores borrower data outside India.",
+        risk_severity=RiskSeverity.HIGH,
+        verification_confidence=0.95,
+    )
+
+
+# ---------- migrations ----------
+def test_migration_adds_tenant_id_to_pipeline_runs(engine):
+    columns = {c["name"]: c for c in inspect(engine).get_columns("pipeline_runs")}
+    assert "tenant_id" in columns
+    assert columns["tenant_id"]["nullable"] is False
+    indexes = {i["name"] for i in inspect(engine).get_indexes("pipeline_runs")}
+    assert "ix_pipeline_runs_tenant_id" in indexes
+
+
+# ---------- item 1: decisions are never silently dropped ----------
+def test_first_decision_on_two_plans_is_persisted_for_both(test_session):
+    agent = RemediationAgent()
+    plans = [agent.generate_remediation_plan(_gap(f"IMP-DEC-{i}")) for i in (1, 2)]
+    for plan in plans:
+        store.save_plan(plan, tenant_id="tenant-a")
+        agent.human_review_agent.record_decision(plan, "Asha", "GENERAL_COUNSEL", ReviewStatus.APPROVED, "ok")
+        store.record_decision_in_db(plan, plan.review_decisions[-1], tenant_id="tenant-a")
+
+    with test_session() as session:
+        for plan in plans:
+            count = session.scalar(
+                select(func.count()).select_from(RemediationDecisionRecord)
+                .where(RemediationDecisionRecord.remediation_id == plan.remediation_id)
+            )
+            assert count == 1, f"decision for {plan.remediation_id} was not persisted"
+
+
+def _client() -> TestClient:
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def tenant_middleware(request: Request, call_next):  # same contract as app/main.py
+        request.state.tenant_id = request.headers.get("X-Tenant-ID", "default")
+        return await call_next(request)
+
+    app.include_router(remediation_api.router)
+    return TestClient(app)
+
+
+# ---------- item 2: tenant-scoped reads ----------
+def test_get_plan_returns_only_own_tenant_plans():
+    plan = RemediationAgent().generate_remediation_plan(_gap("IMP-TENANT-1"))
+    store.save_plan(plan, tenant_id="tenant-a")
+
+    assert store.get_plan(plan.remediation_id, tenant_id="tenant-a") is not None
+    assert store.get_plan(plan.remediation_id, tenant_id="tenant-b") is None
+
+
+def test_api_returns_404_for_another_tenants_plan():
+    plan = RemediationAgent().generate_remediation_plan(_gap("IMP-TENANT-2"))
+    store.save_plan(plan, tenant_id="tenant-a")
+
+    client = _client()
+    url = f"/v1/compliance/remediate/{plan.remediation_id}"
+    approve = {"reviewer_name": "Ravi", "reviewer_role": "GENERAL_COUNSEL", "decision": "APPROVED", "comments": "ok"}
+
+    assert client.get(url, headers={"X-Tenant-ID": "tenant-a"}).status_code == 200
+    assert client.get(url, headers={"X-Tenant-ID": "tenant-b"}).status_code == 404
+    assert client.get(f"{url}/dossier", headers={"X-Tenant-ID": "tenant-b"}).status_code == 404
+    assert client.post(f"{url}/approve", json=approve, headers={"X-Tenant-ID": "tenant-b"}).status_code == 404
+
+
+# ---------- item 4: review rules surface as HTTP errors ----------
+def test_api_rejects_invalid_decision_and_double_sign():
+    plan = RemediationAgent().generate_remediation_plan(_gap("IMP-RULES-1"))
+    store.save_plan(plan, tenant_id="tenant-a")
+    client, headers = _client(), {"X-Tenant-ID": "tenant-a"}
+    url = f"/v1/compliance/remediate/{plan.remediation_id}/approve"
+    body = {"reviewer_name": "Ravi", "reviewer_role": "GENERAL_COUNSEL", "comments": "ok"}
+
+    assert client.post(url, json={**body, "decision": "DISPATCHED"}, headers=headers).status_code == 422
+    assert client.post(url, json={**body, "decision": "APPROVED"}, headers=headers).status_code == 200
+    assert client.post(url, json={**body, "decision": "APPROVED"}, headers=headers).status_code == 409
