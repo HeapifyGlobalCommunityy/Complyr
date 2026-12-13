@@ -82,6 +82,7 @@ def client_and_service(monkeypatch):
     fake = RecordingService()
     monkeypatch.setattr(orchestration_api, "service", fake)
     app = FastAPI()
+    app.dependency_overrides[orchestration_api.actor] = lambda: "tenant-a"
     app.include_router(orchestration_api.router)
     return TestClient(app), fake
 

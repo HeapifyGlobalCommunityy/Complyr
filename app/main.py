@@ -2,8 +2,10 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import desc, func, select
 
+from app.auth_middleware import api_docs_enabled, authenticate_scoped_request
 from app.celery_app import celery_app
 from app.db import SessionLocal, init_db
 from app.models import Document, DocumentVersion, IngestionFailure, PipelineRunRecord, TextChunk
@@ -35,6 +37,9 @@ async def lifespan(fastapi_app: FastAPI):
 app = FastAPI(
     title="Complyr - RBI Compliance Operating System",
     version="0.4.0",
+    docs_url="/docs" if api_docs_enabled() else None,
+    redoc_url="/redoc" if api_docs_enabled() else None,
+    openapi_url="/openapi.json" if api_docs_enabled() else None,
     description=(
         "Unified Compliance OS API: Ingestion, Semantic Differentiator, "
         "Verifier, Remediation & Human Review, and Orchestration (Applicability runs as sidecar)."
@@ -44,9 +49,9 @@ app = FastAPI(
 
 
 @app.middleware("http")
-async def tenant_middleware(request: Request, call_next):
-    request.state.tenant_id = request.headers.get("X-Tenant-ID", "default")
-    return await call_next(request)
+async def api_key_authentication(request: Request, call_next):
+    # Tenant identity and scopes come only from a valid stored API key.
+    return await authenticate_scoped_request(request, call_next)
 
 
 app.include_router(semantic_diff_router)
@@ -58,6 +63,22 @@ app.include_router(remediation_router)
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/internal/auth/me", include_in_schema=False)
+def authenticated_principal(request: Request):
+    """Return the principal authenticated by this request's bearer key.
+
+    Used by the Applicability sidecar so both services validate the same key
+    against the same PostgreSQL key store.
+    """
+    return {
+        "tenant_id": request.state.tenant_id,
+        "applicability_company_id": request.state.applicability_company_id,
+        "api_key_id": request.state.api_key_id,
+        "permission": request.state.permission,
+        "scopes": list(request.state.scopes),
+    }
 
 
 @app.post("/crawl")
@@ -261,11 +282,14 @@ def trigger_pipeline(
 
 
 @app.get("/pipeline/runs", tags=["Pipeline"])
-def list_pipeline_runs(limit: int = Query(default=20, ge=1, le=100)):
+def list_pipeline_runs(request: Request, limit: int = Query(default=20, ge=1, le=100)):
     """List recent end-to-end compliance pipeline executions."""
+    tenant_id = request.state.tenant_id
     with SessionLocal() as session:
         runs = session.scalars(
-            select(PipelineRunRecord).order_by(desc(PipelineRunRecord.created_at)).limit(limit)
+            select(PipelineRunRecord)
+            .where(PipelineRunRecord.tenant_id == tenant_id)
+            .order_by(desc(PipelineRunRecord.created_at)).limit(limit)
         ).all()
         return {
             "runs": [

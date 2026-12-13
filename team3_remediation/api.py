@@ -8,9 +8,12 @@ Exposes production-ready REST API endpoints backed by PostgreSQL:
 """
 
 import os
+import tempfile
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
+
+from app.auth_middleware import api_docs_enabled, authenticate_scoped_request
 
 try:
     from .schemas import ImpactAssessmentInput, RemediationPlan, ReviewStatus
@@ -133,9 +136,13 @@ def get_visual_dossier(plan_id: str, request: Request):
     if plan is None:
         raise HTTPException(status_code=404, detail=f"Plan '{plan_id}' not found.")
 
-    remediation_agent.export_html_word_dossier(plan, DOSSIER_PATH)
-    with open(DOSSIER_PATH, "r", encoding="utf-8") as f:
-        return f.read()
+    # Keep generated customer dossiers isolated per request. A shared output
+    # path can let concurrent requests overwrite one another across tenants.
+    with tempfile.TemporaryDirectory(prefix="complyr-dossier-") as temp_dir:
+        dossier_path = os.path.join(temp_dir, "remediation_dossier.html")
+        remediation_agent.export_html_word_dossier(plan, dossier_path)
+        with open(dossier_path, "r", encoding="utf-8") as f:
+            return f.read()
 
 
 # Standalone FastAPI app (for `uvicorn team3_remediation.api:app`)
@@ -143,5 +150,16 @@ app = FastAPI(
     title="Complyr Remediation Agent API (Team 3)",
     description="Regulatory change to control action plane for Indian NBFCs (Tasks T23, T24, T25, T26)",
     version="1.0.0",
+    docs_url="/docs" if api_docs_enabled() else None,
+    redoc_url="/redoc" if api_docs_enabled() else None,
+    openapi_url="/openapi.json" if api_docs_enabled() else None,
 )
+
+
+@app.middleware("http")
+async def standalone_api_key_authentication(request: Request, call_next):
+    """Keep the standalone service on the same tenant and scope boundary."""
+    return await authenticate_scoped_request(request, call_next)
+
+
 app.include_router(router)
