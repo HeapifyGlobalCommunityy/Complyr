@@ -193,9 +193,11 @@ Source spans use one-based PDF page numbers and zero-based, half-open Python cha
 
 ## Versioning, jobs, and verification
 
-The existing ingestion code hashes original PDF bytes with SHA-256 and deduplicates the same hash for the same source URL. The API maps changed bytes for that source to the next API version and marks the previous API version superseded. Uploaded documents use tenant plus filename as their stable source identity. These API version and status records are currently in memory; PostgreSQL retains the original document versions.
+The RBI crawler discovers documents from the configured RBI sources, downloads and extracts PDFs, and stores document versions in PostgreSQL. When `AUTO_PIPELINE_ENABLED` is on, each newly stored version queues the existing downstream pipeline: semantic diff (when a prior version exists), the Applicability Agent sidecar, verifier, then remediation and human review when a change or impact is found. The daily Celery Beat schedule runs at 2:00 AM IST. The ingestion API starts this same crawler; it does not accept a separate PDF or URL.
 
-Ingestion jobs progress through `fetch`, `normalize/OCR`, `version`, `extract obligations`, and `index`. Jobs run in the API process. Compliance checks may run synchronously or via `?async=true`; the generic job endpoint reports their status and associated result ID. Checks are stored and hashed as canonical JSON. Failed verification returns `PENDING_REVIEW`, hides the generated impacts and recommendations, and includes failed checks. No result claims that the platform has an official RBI integration or endorsement.
+`POST /v1/regulations/ingestions` returns a Celery task ID. Its status endpoint reports the queue state and the crawler's final summary; per-stage percentages are not currently reported. Regulation lookup endpoints map already stored crawler documents into the API view and do not download or process the PDFs again. The regulation API's derived views and API job metadata are currently in memory; the crawler's canonical documents and versions are in PostgreSQL.
+
+Compliance checks may run synchronously or via `?async=true`; the generic job endpoint reports their status. Checks are stored and hashed as canonical JSON. Applicable-obligation checks use the existing Applicability Agent decision engine with the dimensions in the request, and the existing Verifier Agent checks citations. If verification fails, or relevant extracted obligations still need confirmation, the result is `PENDING_REVIEW`; the API does not present unverified impacts as facts. Invalid request bodies return HTTP 422 with a `VALIDATION_ERROR` response. No result claims that the platform has an official RBI integration or endorsement.
 
 ## Endpoints
 
@@ -205,8 +207,8 @@ The routes below are registered in the main FastAPI app (`app.main`). In the loc
 
 | Method and path | Purpose |
 |---|---|
-| `POST /v1/regulations/ingestions` | Start importing a regulation from a JSON `source_url`, JSON `source_id`, or raw PDF bytes. Returns a job ID and status URL. Supports `Idempotency-Key`. |
-| `GET /v1/regulations/ingestions/{job_id}` | Check ingestion status, current stage, progress, and any error. |
+| `POST /v1/regulations/ingestions` | Queue a crawl of the configured RBI sources. Send no body; the existing crawler finds the PDFs. Returns a job ID and status URL. Supports `Idempotency-Key`. |
+| `GET /v1/regulations/ingestions/{job_id}` | Check whether the crawler is queued, running, succeeded, or failed; on success, returns the crawler summary. |
 | `GET /v1/regulations` | List regulations with pagination. Filters: `type`, `status`, `date`, `topic`, `nbfc_layer`. |
 | `GET /v1/regulations/{regulation_id}` | Get regulation details and known versions. |
 | `GET /v1/regulations/{regulation_id}/clauses` | Get extracted clauses and obligation candidates. |
@@ -242,7 +244,7 @@ The check result is an assessment based on information available to the project.
 | Method and path | Purpose |
 |---|---|
 | `GET /health` | Confirm the API is responding. |
-| `POST /crawl` | Queue the existing background RBI crawl task. |
+| `POST /crawl` | Legacy/manual route that queues the same RBI crawl task as `POST /v1/regulations/ingestions`. |
 | `GET /documents` | List stored documents and their latest version details. Optional `limit` (default 50, maximum 200). |
 | `GET /documents/{document_id}/versions` | List stored versions of one document. |
 | `GET /documents/{document_id}/versions/{version_id}/quality` | Show page-level text/OCR quality signals for a version. |
@@ -291,7 +293,7 @@ The check result is an assessment based on information available to the project.
 | `POST /pipeline/trigger?document_id={id}&version_id={id}` | Queue the end-to-end compliance pipeline for a stored document version; returns HTTP 202. |
 | `GET /pipeline/runs` | List recent end-to-end pipeline runs. Optional `limit` (default 20, maximum 100). |
 
-The Applicability Agent also has a separate standalone service and its routes are not registered in this main FastAPI app. The agent service instructions describe how to start it separately.
+The Applicability Agent also has a separate standalone service and its routes are not registered in this main FastAPI app. The automatic ingestion pipeline calls that service; the on-demand compliance check reuses its decision engine directly against stored obligation candidates.
 
 Successful cross-tenant isolation failures return 404. API errors use `{"error":{"code":"NOT_FOUND","message":"Resource not found","request_id":"req_..."}}`.
 
@@ -301,22 +303,11 @@ Successful cross-tenant isolation failures return 404. API errors use `{"error":
 $base = 'http://localhost:8000'
 $headers = @{ 'X-Tenant-ID' = 'tenant-a' }
 
-# Trigger ingestion from an existing numeric document ID
+# Queue the configured RBI crawl (no PDF or URL is sent)
 $ingestion = Invoke-RestMethod -Method Post -Uri "$base/v1/regulations/ingestions" `
-  -Headers ($headers + @{ 'Idempotency-Key' = 'import-123' }) -ContentType 'application/json' `
-  -Body '{"source_id":"123"}'
+  -Headers ($headers + @{ 'Idempotency-Key' = 'crawl-123' })
 
-# Or fetch an existing RBI-hosted PDF by URL
-$ingestionUrl = Invoke-RestMethod -Method Post -Uri "$base/v1/regulations/ingestions" `
-  -Headers $headers -ContentType 'application/json' `
-  -Body '{"source_url":"https://www.rbi.org.in/scripts/example.pdf"}'
-
-# Upload a PDF as raw request bytes (the filename is metadata)
-$upload = Invoke-RestMethod -Method Post -Uri "$base/v1/regulations/ingestions?filename=circular.pdf" `
-  -Headers ($headers + @{ 'X-Filename' = 'circular.pdf' }) -ContentType 'application/pdf' `
-  -InFile '.\circular.pdf'
-
-# Ingestion job progress
+# Check the crawl status and final summary
 Invoke-RestMethod -Method Get -Uri "$base$($ingestion.status_url)" -Headers $headers
 
 # Regulation listing and filters
@@ -364,10 +355,16 @@ python -m pytest -v
 
 Swagger UI: `http://localhost:8000/docs`.
 
+Focused tests for the regulation API and on-demand check are:
+
+```powershell
+python -m pytest tests/test_regulatory_api.py tests/test_regulatory_models.py tests/test_compliance_pipeline.py -q
+```
+
 ## Limitations
 
-- Existing ingestion handles PDF, not DOCX or TXT. Uploads to the new endpoint are raw PDF bytes; multipart form uploads are not enabled because `python-multipart` is not in the current requirements.
-- Source URL ingestion is limited to RBI hosts and uses the existing PDF workflow. Tests should inject deterministic local fetchers; no outbound fetch is needed in unit tests.
+- The crawler handles RBI-discovered PDFs, not DOCX or TXT. The new regulation ingestion trigger runs that crawler and does not take a caller-supplied document.
+- Tests inject deterministic crawler/job behavior; no outbound RBI fetch is needed in unit tests.
 - Existing content hashes cover original PDF bytes, not normalized text. Deduplication is scoped to the existing source URL.
 - API regulation metadata, extracted obligation candidates, audit events, check results, and jobs use in-memory repositories. They do not survive restarts or coordinate across multiple API workers.
 - Obligation extraction is a keyword-based candidate pass over exact source sentences, not a validated legal obligation extractor. Candidates are marked as requiring review; no obligation text is invented when source matching fails.
@@ -375,7 +372,7 @@ Swagger UI: `http://localhost:8000/docs`.
 - The API cannot establish source spans for chunks with ambiguous or incorrect legacy offsets and omits them.
 - There is no tenant profile database or full relationship graph in this repository. Assessment applicability uses the request's declared product/journey/customer/layer and tenant graph lookups for verifier entities.
 - The API does not yet connect an evidence vault. Caller-provided flags are not treated as proof, so the current local implementation does not mark obligations compliant based on those flags.
-- The local exact-citation verifier checks literal source support only; it does not perform semantic entailment. A configured verifier LLM enables the existing LLM checks, but the local assessment generator remains deterministic.
-- Async jobs run in-process and can be lost on restart. Production deployment needs durable jobs, results, audit events, and idempotency records.
+- Without a configured verifier LLM key, the compliance-check route skips model-based claim checks and marks the outcome for human review; deterministic citation checks still run.
+- Asynchronous compliance-check jobs run in-process and can be lost on restart. Crawler ingestion jobs use Celery/Redis. Production deployment needs durable API results, audit events, and idempotency records.
 - API version/supersession mappings are initially in memory. Existing PostgreSQL document versions remain stored, but API metadata must be moved to a durable repository for production.
 - The existing legacy `/v1/verify` router still uses its existing corpus adapter; the new compliance check path uses `AppCorpusRepo` and tenant-scoped API registrations.

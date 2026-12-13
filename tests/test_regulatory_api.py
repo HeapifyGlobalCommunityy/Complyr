@@ -56,17 +56,32 @@ def make_app():
     return app
 
 
-def test_ingestion_idempotency_and_tenant_scoped_job_reads():
+def test_crawler_ingestion_trigger_is_idempotent_and_job_reads_are_tenant_scoped(monkeypatch):
     app = make_app()
+    from regulatory import router as regulatory_router_module
+
+    calls = []
+    monkeypatch.setattr(regulatory_router_module.celery_app, "send_task",
+                        lambda name: calls.append(name) or type("Task", (), {"id": "crawl-job-1"})())
+    monkeypatch.setattr(regulatory_router_module.celery_app, "AsyncResult",
+                        lambda job_id: type("Result", (), {"state": "SUCCESS",
+                                                             "result": {"ingested": 2}})())
     client = TestClient(app)
     headers = {"X-Tenant-ID": "tenant-a", "Idempotency-Key": "request-1"}
-    first = client.post("/v1/regulations/ingestions", json={"source_id": "10"}, headers=headers)
-    second = client.post("/v1/regulations/ingestions", json={"source_id": "10"}, headers=headers)
+    first = client.post("/v1/regulations/ingestions", headers=headers)
+    second = client.post("/v1/regulations/ingestions", headers=headers)
     assert first.status_code == second.status_code == 202
     assert first.json()["job_id"] == second.json()["job_id"]
+    assert calls == ["app.tasks.crawl_rbi_task"]
     assert len(app.state.audit_repo.list_events("tenant-a")) == 2
     job_id = first.json()["job_id"]
-    assert client.get(f"/v1/jobs/{job_id}", headers=headers).status_code == 200
+    status = client.get(f"/v1/regulations/ingestions/{job_id}", headers=headers)
+    assert status.status_code == 200
+    assert status.json()["status"] == "succeeded"
+    assert status.json()["result"] == {"ingested": 2}
+    generic_status = client.get(f"/v1/jobs/{job_id}", headers=headers)
+    assert generic_status.status_code == 200
+    assert generic_status.json()["status"] == "succeeded"
     assert client.get(f"/v1/jobs/{job_id}", headers={"X-Tenant-ID": "tenant-b"}).status_code == 404
 
 
@@ -113,6 +128,49 @@ def test_sync_and_async_check_routes_return_their_contract_status_codes():
     assert queued.status_code == 202 and queued.json()["status"] == "queued"
 
 
+def test_invalid_check_request_returns_422_and_ingestion_needs_no_document_body(monkeypatch):
+    from fastapi import HTTPException
+    from fastapi.exceptions import RequestValidationError
+
+    from app.main import api_http_error, api_validation_error
+    from regulatory import router as regulatory_router_module
+
+    app = make_app()
+    monkeypatch.setattr(regulatory_router_module.celery_app, "send_task",
+                        lambda name: type("Task", (), {"id": "crawl-job-2"})())
+    app.add_exception_handler(HTTPException, api_http_error)
+    app.add_exception_handler(RequestValidationError, api_validation_error)
+    client = TestClient(app)
+
+    ingestion = client.post("/v1/regulations/ingestions")
+    check = client.post("/v1/compliance/check", json={})
+
+    assert ingestion.status_code == 202
+    assert check.status_code == 422
+    assert check.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_crawler_failure_is_reported_without_leaking_worker_exception(monkeypatch):
+    app = make_app()
+    from regulatory import router as regulatory_router_module
+
+    monkeypatch.setattr(regulatory_router_module.celery_app, "send_task",
+                        lambda name: type("Task", (), {"id": "crawl-job-failed"})())
+    monkeypatch.setattr(regulatory_router_module.celery_app, "AsyncResult",
+                        lambda job_id: type("Result", (), {"state": "FAILURE",
+                                                             "result": RuntimeError("private worker details")})())
+    client = TestClient(app)
+    headers = {"X-Tenant-ID": "tenant-a"}
+
+    queued = client.post("/v1/regulations/ingestions", headers=headers)
+    status = client.get(queued.json()["status_url"], headers=headers)
+
+    assert queued.status_code == 202
+    assert status.json()["status"] == "failed"
+    assert status.json()["error"] == "Crawler could not complete"
+    assert "private worker details" not in status.text
+
+
 def test_openapi_lists_every_new_route_and_ingestion_upload_format():
     client = TestClient(make_app())
     spec = client.get("/openapi.json").json()
@@ -124,6 +182,5 @@ def test_openapi_lists_every_new_route_and_ingestion_upload_format():
         "/v1/compliance/checks/{check_id}/verification", "/v1/jobs/{job_id}",
     }
     assert expected.issubset(spec["paths"])
-    content = spec["paths"]["/v1/regulations/ingestions"]["post"]["requestBody"]["content"]
-    assert "application/json" in content and "application/pdf" in content
+    assert "requestBody" not in spec["paths"]["/v1/regulations/ingestions"]["post"]
     assert "ComplianceCheckRequest" in spec["paths"]["/v1/compliance/check"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]

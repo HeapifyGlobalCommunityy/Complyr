@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import desc, func, select
 
 from app.celery_app import celery_app
+from app.config import settings
 from app.db import SessionLocal, init_db
 from app.models import Document, DocumentVersion, IngestionFailure, PipelineRunRecord, TextChunk
 from app.semantic_diff.router import router as semantic_diff_router
@@ -32,7 +33,6 @@ from regulatory.repositories import (
 )
 from regulatory.router import router as regulatory_router
 from compliance.assessment_generator import LocalRuleAssessmentGenerator
-from compliance.offline_verifier import ExactCitationVerifier
 from compliance.router import router as compliance_router
 from compliance.service import ComplianceService
 
@@ -52,16 +52,10 @@ async def lifespan(fastapi_app: FastAPI):
     fastapi_app.state.profile_repo = profiles
 
     def verifier_factory(tenant_id: str):
-        from app.config import settings
-
-        if settings.nvidia_api_key and settings.nvidia_api_key != "your_nvidia_api_key_here":
-            llm = NemotronLLMClient()
-        else:
-            llm = ExactCitationVerifier()
         return VerifierAgent(
             corpus=AppCorpusRepo(tenant_id, regulations),
             graph=PostgresTenantGraphRepo(),
-            llm=llm,
+            llm=NemotronLLMClient(),
             store=PostgresVerificationStore(),
         )
 
@@ -71,6 +65,7 @@ async def lifespan(fastapi_app: FastAPI):
         assessments=fastapi_app.state.assessment_repo,
         audits=audits,
         profiles=profiles,
+        claims_enabled=bool(settings.nvidia_api_key and settings.nvidia_api_key != "your_nvidia_api_key_here"),
     )
     fastapi_app.state.verifier = VerifierAgent(
         corpus=PostgresCorpusRepo(),

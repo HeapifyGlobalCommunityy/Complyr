@@ -1,19 +1,13 @@
 from __future__ import annotations
 
-import asyncio
-import json
 import uuid
-from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request
+from app.celery_app import celery_app
 
 from regulatory.models import (
     AuditEvent,
     IngestionJob,
-    IngestionProgress,
-    IngestionStage,
-    IngestionStatus,
-    IngestionRequest,
     JobResponse,
     JobStatus,
     JobType,
@@ -24,8 +18,6 @@ from regulatory.models import (
 from regulatory.repositories import InMemoryAuditRepo, InMemoryJobRepo, InMemoryRegulationRepo
 
 router = APIRouter(prefix="/v1", tags=["regulations"])
-STAGES = [IngestionStage.fetch, IngestionStage.normalize_ocr, IngestionStage.version,
-          IngestionStage.extract_obligations, IngestionStage.index]
 
 
 def _tenant(request: Request) -> str:
@@ -38,6 +30,13 @@ def _tenant(request: Request) -> str:
 def _services(request: Request):
     state = request.app.state
     return state.regulation_repo, state.ingestion_jobs, state.audit_repo, state.ingestion_service, state.job_manager
+
+
+def _sync_crawler_documents(request: Request, tenant_id: str) -> None:
+    """Make documents saved by the shared crawler visible in the regulation API."""
+    sync = getattr(request.app.state.ingestion_service, "sync_crawler_documents", None)
+    if sync:
+        sync(tenant_id)
 
 
 def _audit(repo: InMemoryAuditRepo, tenant_id: str, event_type: str,
@@ -58,67 +57,30 @@ def _job_response(job: IngestionJob):
     }
 
 
-async def _run_ingestion(job: IngestionJob, repo: InMemoryRegulationRepo,
-                         jobs: InMemoryJobRepo, ingestion_service, upload_content: bytes | None = None) -> None:
-    job.status = IngestionStatus.running
-    job.started_at = datetime.now(timezone.utc)
-    jobs.save_job(job)
-    try:
-        for stage in STAGES[:3]:
-            job.current_stage = stage
-            job.progress.stages[stage] = 100
-            jobs.save_job(job)
-            await asyncio.sleep(0)
-        if job.upload_name:
-            result = await asyncio.to_thread(
-                ingestion_service.ingest_bytes, job.tenant_id, upload_content,
-                filename=job.upload_name, source_url=job.source_url, title=job.upload_name,
-            )
-        elif job.source_id:
-            result = await asyncio.to_thread(ingestion_service.ingest_source_id, job.tenant_id, job.source_id)
-        else:
-            result = await asyncio.to_thread(ingestion_service.ingest_url, job.tenant_id, job.source_url)
-        job.result_id = result.id
-        for stage in STAGES[3:]:
-            job.current_stage = stage
-            job.progress.stages[stage] = 100
-            jobs.save_job(job)
-            await asyncio.sleep(0)
-        job.status = IngestionStatus.succeeded
-    except Exception as exc:
-        job.status = IngestionStatus.failed
-        # Keep internal details out of the API-facing error field.
-        job.error = "Ingestion could not be completed"
-    finally:
-        job.completed_at = datetime.now(timezone.utc)
-        jobs.save_job(job)
+def _crawler_task_state(job_id: str) -> tuple[str, str | None, dict | None]:
+    """Return the Celery state without exposing internal exception details."""
+    task = celery_app.AsyncResult(job_id)
+    state = task.state.upper()
+    status = {"PENDING": "queued", "RECEIVED": "queued", "STARTED": "running",
+              "RETRY": "running", "SUCCESS": "succeeded", "FAILURE": "failed"}.get(state, "running")
+    result = task.result if state == "SUCCESS" and isinstance(task.result, dict) else None
+    error = "Crawler could not complete" if state == "FAILURE" else None
+    return status, error, result
 
 
 @router.post(
     "/regulations/ingestions",
     status_code=202,
     openapi_extra={
-        "requestBody": {
-            "required": True,
-            "content": {
-                "application/json": {"schema": {"oneOf": [
-                    {"type": "object", "required": ["source_url"], "properties": {
-                        "source_url": {"type": "string", "format": "uri"}}},
-                    {"type": "object", "required": ["source_id"], "properties": {
-                        "source_id": {"type": "string"}}},
-                ]}, "example": {"source_id": "123"}},
-                "application/pdf": {"schema": {"type": "string", "format": "binary"}},
-            },
-        },
         "responses": {202: {"description": "Ingestion queued", "content": {"application/json": {
             "example": {"job_id": "job_123", "status_url": "/v1/regulations/ingestions/job_123"}
         }}}},
     },
 )
-async def trigger_ingestion(request: Request, response: Response,
-                            filename: str | None = Query(default=None)):
+async def trigger_ingestion(request: Request):
+    """Queue the configured RBI crawler; callers do not supply document URLs or PDFs."""
     tenant_id = _tenant(request)
-    repo, jobs, audits, service, _ = _services(request)
+    _, jobs, audits, _, _ = _services(request)
     idem = request.headers.get("Idempotency-Key")
     existing = jobs.get_by_idempotency_key(tenant_id, idem) if idem else None
     if existing:
@@ -126,44 +88,16 @@ async def trigger_ingestion(request: Request, response: Response,
                {"idempotent_replay": True})
         return {"job_id": existing.job_id, "status_url": f"/v1/regulations/ingestions/{existing.job_id}"}
 
-    content_type = request.headers.get("content-type", "").split(";")[0].lower()
-    source_url = source_id = upload_name = None
-    upload_content = None
-    if content_type == "application/json":
-        try:
-            body = await request.json()
-        except Exception as exc:
-            raise HTTPException(400, "Invalid JSON request body") from exc
-        try:
-            parsed = IngestionRequest.model_validate(body)
-        except Exception as exc:
-            raise HTTPException(422, "Provide exactly one valid source_url or source_id") from exc
-        source_url = str(parsed.source_url) if parsed.source_url else None
-        source_id = parsed.source_id
-    elif content_type in ("application/pdf", "application/octet-stream"):
-        upload_content = await request.body()
-        upload_name = filename or request.headers.get("x-filename") or "regulation.pdf"
-        if not upload_content:
-            raise HTTPException(400, "Uploaded file is empty")
-    else:
-        raise HTTPException(400, "Use JSON source_url/source_id or upload PDF bytes")
-
-    job_id = f"job_{uuid.uuid4().hex[:12]}"
-    job = IngestionJob(job_id=job_id, tenant_id=tenant_id, source_url=source_url,
-                       source_id=source_id, upload_name=upload_name, idempotency_key=idem,
-                       progress=IngestionProgress(stages={stage: 0 for stage in STAGES}))
-    # Raw upload bytes stay only in the in-process task closure, not persisted in job metadata.
+    task = celery_app.send_task("app.tasks.crawl_rbi_task")
+    job = IngestionJob(job_id=task.id, tenant_id=tenant_id, idempotency_key=idem)
     jobs.save_job(job)
-    _audit(audits, tenant_id, "ingestion.triggered", job_id,
-           {"source_url": source_url, "source_id": source_id, "filename": upload_name})
-    task_job = job.model_copy(deep=True)
-    asyncio.create_task(_run_ingestion(task_job, repo, jobs, service, upload_content))
-    return {"job_id": job_id, "status_url": f"/v1/regulations/ingestions/{job_id}"}
+    _audit(audits, tenant_id, "ingestion.triggered", task.id, {"source": "configured_rbi_crawler"})
+    return {"job_id": task.id, "status_url": f"/v1/regulations/ingestions/{task.id}"}
 
 
 @router.get("/regulations/ingestions/{job_id}", openapi_extra={"responses": {200: {"content": {
     "application/json": {"example": {"job_id": "job_123", "status": "running",
-        "current_stage": "normalize/OCR", "progress": {"fetch": 100, "normalize/OCR": 0},
+        "current_stage": None, "progress": {}, "result": None,
         "created_at": "2026-12-11T10:00:00Z", "started_at": "2026-12-11T10:00:01Z",
         "completed_at": None, "error": None}}
 }}}})
@@ -173,7 +107,8 @@ async def get_ingestion(job_id: str, request: Request):
     job = jobs.get_job(tenant_id, job_id)
     if job is None:
         raise HTTPException(404, "Resource not found")
-    return _job_response(job)
+    status, error, result = _crawler_task_state(job_id)
+    return {**_job_response(job), "status": status, "result": result, "error": error}
 
 
 @router.get("/regulations", openapi_extra={"responses": {200: {"content": {
@@ -184,6 +119,7 @@ async def list_regulations(request: Request, type: RegulationType | None = None,
                            topic: str | None = None, nbfc_layer: str | None = None,
                            page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
     tenant_id = _tenant(request)
+    _sync_crawler_documents(request, tenant_id)
     repo, *_ = _services(request)
     values = repo.list_regulations(tenant_id)
     if type:
@@ -210,6 +146,7 @@ async def list_regulations(request: Request, type: RegulationType | None = None,
 }}}})
 async def get_regulation(regulation_id: str, request: Request):
     tenant_id = _tenant(request)
+    _sync_crawler_documents(request, tenant_id)
     repo, *_ = _services(request)
     item = repo.get_regulation(tenant_id, regulation_id)
     if item is None:
@@ -226,6 +163,7 @@ async def get_regulation(regulation_id: str, request: Request):
 }}}})
 async def get_regulation_clauses(regulation_id: str, request: Request):
     tenant_id = _tenant(request)
+    _sync_crawler_documents(request, tenant_id)
     repo, *_ = _services(request)
     clauses = repo.list_clauses(tenant_id, regulation_id)
     if clauses is None:
@@ -236,21 +174,22 @@ async def get_regulation_clauses(regulation_id: str, request: Request):
 
 @router.get("/jobs/{job_id}", response_model=JobResponse, openapi_extra={"responses": {200: {"content": {
     "application/json": {"example": {"job_id": "job_123", "job_type": "ingestion", "status": "succeeded",
-        "current_stage": "index", "progress": {"index": 100},
-        "created_at": "2026-12-11T10:00:00Z", "started_at": "2026-12-11T10:00:01Z",
-        "completed_at": "2026-12-11T10:00:03Z", "result_id": "rbi:123-v1", "error": None}}
+        "current_stage": None, "progress": {},
+        "created_at": "2026-12-11T10:00:00Z", "started_at": None,
+        "completed_at": None, "result_id": None, "error": None}}
 }}}})
 async def get_job(job_id: str, request: Request):
     tenant_id = _tenant(request)
     _, jobs, _, _, manager = _services(request)
     ingestion = jobs.get_job(tenant_id, job_id)
     if ingestion:
+        status, error, _ = _crawler_task_state(job_id)
         return JobResponse(
             job_id=ingestion.job_id, job_type=JobType.ingestion,
-            status=ingestion.status.value, current_stage=ingestion.current_stage.value if ingestion.current_stage else None,
+            status=status, current_stage=ingestion.current_stage.value if ingestion.current_stage else None,
             progress={stage.value: value for stage, value in ingestion.progress.stages.items()},
             created_at=ingestion.created_at, started_at=ingestion.started_at,
-            completed_at=ingestion.completed_at, result_id=ingestion.result_id, error=ingestion.error,
+            completed_at=ingestion.completed_at, result_id=ingestion.result_id, error=error,
         )
     job = manager.get(tenant_id, job_id)
     if job is None:

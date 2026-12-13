@@ -30,12 +30,13 @@ def canonical_hash(value: dict) -> str:
 class ComplianceService:
     def __init__(self, generator: AssessmentGenerator, verifier_factory,
                  assessments: InMemoryAssessmentRepo, audits: InMemoryAuditRepo,
-                 profiles: InMemoryProfileRepo):
+                 profiles: InMemoryProfileRepo, claims_enabled: bool = True):
         self.generator = generator
         self.verifier_factory = verifier_factory
         self.assessments = assessments
         self.audits = audits
         self.profiles = profiles
+        self.claims_enabled = claims_enabled
 
     async def check(self, tenant_id: str, request: ComplianceCheckRequest) -> ComplianceCheckResponse:
         started = time.perf_counter()
@@ -72,10 +73,16 @@ class ComplianceService:
             return old_request.model_copy(update={"content": repaired.claim_text,
                                                   "citations": repaired.citations})
 
-        verified = await verifier.verify_with_repair(verify_request, tenant_id, regenerate=regenerate)
+        if self.claims_enabled:
+            verified = await verifier.verify_with_repair(verify_request, tenant_id, regenerate=regenerate)
+        else:
+            # Reuse the existing verifier's deterministic citation/scope checks when
+            # no model key is configured. It fails safe to human review.
+            verified = await verifier.verify(verify_request, tenant_id, skip_claims=True)
         is_verified = verified.verdict.value == "verified"
         risk_requires_owner = bool(profile.get("risk_level") == "high" and not profile.get("human_owner"))
-        review_required = verified.human_review_required or not is_verified or risk_requires_owner
+        review_required = (verified.human_review_required or not is_verified or risk_requires_owner
+                           or draft.human_review_required)
         impacts = draft.impacts if is_verified and not risk_requires_owner else []
         # The check request does not include a trusted evidence vault reference. A
         # caller-supplied flag is not proof, so this API never marks evidence present.

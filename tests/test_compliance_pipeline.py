@@ -3,7 +3,6 @@ from datetime import date
 
 from compliance.assessment_generator import LocalRuleAssessmentGenerator
 from compliance.models import AssessmentStatus, ComplianceCheckRequest
-from compliance.offline_verifier import ExactCitationVerifier
 from compliance.service import ComplianceService
 from regulatory.models import (
     AuditEvent,
@@ -35,6 +34,20 @@ class Graph:
         return False
 
 
+class TestVerifierLLM:
+    model_name = "test-verifier"
+
+    async def complete_json(self, system, user):
+        if "split a compliance answer" in system:
+            return {"claims": [{
+                "text": "The NBFC shall retain customer records.",
+                "kind": "regulatory", "document_id": "rbi:doc1-v1", "clause_id": "7",
+            }]}
+        if "decide if the SOURCE alone supports the claim" in system:
+            return {"status": "supported", "reason": "Test fixture source supports claim"}
+        return {}
+
+
 def test_local_assessment_uses_stored_obligations_and_verifier():
     repo = InMemoryRegulationRepo()
     regulation = Regulation(
@@ -52,7 +65,7 @@ def test_local_assessment_uses_stored_obligations_and_verifier():
         id="obl-1", regulation_id=regulation.id, clause_id="7",
         text=obligation_text, source_span=span,
         products=["personal_loan_dla"], journeys=["onboarding"],
-        customer_types=["retail"], nbfc_layers=["middle_layer"],
+        data_elements=["aadhaar"], customer_types=["retail"], nbfc_layers=["middle_layer"],
         scope_confirmed=True,
     )
     repo.save_obligation("tenant-a", obligation)
@@ -63,7 +76,7 @@ def test_local_assessment_uses_stored_obligations_and_verifier():
     repo.save_clause("tenant-a", clause)
 
     def verifier_factory(tenant_id):
-        return VerifierAgent(Corpus(), Graph(), ExactCitationVerifier())
+        return VerifierAgent(Corpus(), Graph(), TestVerifierLLM())
 
     assessments = InMemoryAssessmentRepo()
     audits = InMemoryAuditRepo()
@@ -72,10 +85,9 @@ def test_local_assessment_uses_stored_obligations_and_verifier():
                                 assessments, audits, profiles)
     request = ComplianceCheckRequest(
         product="personal_loan_dla", journey="onboarding", customer_type="retail",
-        nbfc_layer="middle_layer",
+        data_elements=["aadhaar"], nbfc_layer="middle_layer",
     )
     result = asyncio.run(service.check("tenant-a", request))
-
     assert result.status == AssessmentStatus.at_risk
     assert result.verification.verdict == "verified"
     assert result.verification.citation_coverage == 1.0

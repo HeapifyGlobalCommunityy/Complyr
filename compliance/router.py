@@ -65,6 +65,9 @@ async def create_check(body: ComplianceCheckRequest, request: Request,
                        async_: bool = Query(False, alias="async")):
     tenant_id = _tenant(request)
     service, _, _, jobs = _resources(request)
+    sync = getattr(request.app.state.ingestion_service, "sync_crawler_documents", None)
+    if sync:
+        sync(tenant_id)
     if not async_:
         result = await service.check(tenant_id, body)
         return result.model_dump(mode="json")

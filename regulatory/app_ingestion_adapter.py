@@ -87,6 +87,20 @@ class AppIngestionAdapter(IngestionService):
                 raise LookupError("Source not found")
             return self._map_stored_version(tenant_id, document.source_url, version.sha256, document.title)
 
+    def sync_crawler_documents(self, tenant_id: str) -> None:
+        """Map documents already stored by the crawler into the tenant regulation view.
+
+        This reads existing PostgreSQL rows only; it does not download or process PDFs again.
+        """
+        with self.session_factory() as session:
+            document_ids = session.scalars(select(Document.id).order_by(Document.id)).all()
+        for document_id in document_ids:
+            try:
+                self.ingest_source_id(tenant_id, str(document_id))
+            except LookupError:
+                # A document without a stored version is not yet available to the API.
+                continue
+
     def _map_stored_version(self, tenant_id: str, source_url: str, digest: str, title: str) -> Regulation:
         with self.session_factory() as session:
             document = session.scalar(select(Document).where(Document.source_url == source_url))
