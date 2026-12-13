@@ -10,6 +10,7 @@ COPY alembic.ini .
 COPY alembic ./alembic
 COPY app ./app
 COPY Applicability-Agent/compli_core ./compli_core
+COPY orchestration ./orchestration
 COPY verifier_agent ./verifier_agent
 COPY team3_remediation ./team3_remediation
 EXPOSE 8000

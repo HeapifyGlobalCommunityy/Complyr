@@ -28,6 +28,7 @@ services:
       - "8000:8000"
     volumes:
       - ./app:/app/app
+      - ./orchestration:/app/orchestration
       - ./verifier_agent:/app/verifier_agent
       - ./team3_remediation:/app/team3_remediation
       - ./alembic:/app/alembic
@@ -52,6 +53,7 @@ services:
     command: celery -A app.celery_app:celery_app worker --loglevel=INFO
     volumes:
       - ./app:/app/app
+      - ./orchestration:/app/orchestration
       - ./verifier_agent:/app/verifier_agent
       - ./team3_remediation:/app/team3_remediation
       - ./alembic:/app/alembic

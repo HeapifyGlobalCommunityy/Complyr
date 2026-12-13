@@ -332,6 +332,14 @@ def trigger_pipeline(
     request: Request = None,
 ):
     """Manually enqueue the end-to-end compliance pipeline for a DocumentVersion."""
+    with SessionLocal() as session:
+        if session.get(Document, document_id) is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        version = session.get(DocumentVersion, version_id)
+        if version is None:
+            raise HTTPException(status_code=404, detail="Document version not found")
+        if version.document_id != document_id:
+            raise HTTPException(status_code=422, detail=f"Version {version_id} does not belong to document {document_id}")
     tenant_id = getattr(request.state, "tenant_id", "default") if request else "default"
     task = celery_app.send_task(
         "app.tasks.run_compliance_pipeline_task",

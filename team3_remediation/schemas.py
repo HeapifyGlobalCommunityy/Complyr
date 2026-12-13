@@ -7,7 +7,9 @@ and governance models for the Human Review Agent.
 from datetime import date, datetime
 from enum import Enum
 from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.compliance_rules import NBFCLayer, normalize_layer
 
 
 class RiskSeverity(str, Enum):
@@ -48,16 +50,21 @@ class ImpactAssessmentInput(BaseModel):
     regulation_source: str = Field(..., description="e.g. RBI NBFC Digital Lending Directions 2025")
     clause_id: str = Field(..., description="e.g. Clause 4.2 / Section 7")
     clause_text: str = Field(..., description="Exact regulatory text excerpt")
-    citations: List[str] = Field(..., description="Canonical source citations, e.g. ['rbi:12957#clause-2']")
-    nbfc_layer: str = Field(..., description="Base, Middle, or Upper Layer")
+    citations: List[str] = Field(..., min_length=1, description="Canonical source citations, e.g. ['rbi:12957#clause-2']; at least one (grounded or silent)")
+    nbfc_layer: NBFCLayer = Field(..., description="SBR layer; accepts 'middle_layer' or 'NBFC-ML' style, stored as 'NBFC-ML'")
     impacted_product: str = Field(..., description="e.g. personal_loan_dla")
     impacted_journey: str = Field(..., description="e.g. onboarding, loan_disbursal, collections")
     impacted_vendor: Optional[str] = Field(None, description="LSP or 3rd party vendor name if applicable")
     impacted_components: List[str] = Field(default_factory=list, description="e.g. ['consent_screen', 'lsp_agreement', 'cic_reporting']")
     gap_description: str = Field(..., description="Plain-language description of why the current state is non-compliant")
     risk_severity: RiskSeverity = Field(..., description="Risk tier determining human-in-the-loop requirement")
-    compliance_deadline: Optional[str] = Field(None, description="Regulatory enforcement deadline YYYY-MM-DD")
+    compliance_deadline: Optional[date] = Field(None, description="Regulatory enforcement deadline YYYY-MM-DD")
     verification_confidence: float = Field(..., ge=0.0, le=1.0, description="Confidence score from Verifier Agent")
+
+    @field_validator("nbfc_layer", mode="before")
+    @classmethod
+    def _normalize_layer(cls, value):
+        return normalize_layer(value)
 
 
 # ==============================================================================
