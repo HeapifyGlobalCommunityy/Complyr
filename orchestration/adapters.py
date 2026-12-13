@@ -107,19 +107,31 @@ class VerifierAdapter:
 class RemediationAdapter:
     agent_version = "team3.RemediationAgent"
 
-    def invoke(self, impact: dict[str, Any], profile: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
+    def invoke(
+        self,
+        impact: dict[str, Any],
+        profile: dict[str, Any],
+        event: dict[str, Any],
+        feedback: str | None = None,
+    ) -> dict[str, Any]:
         try:
             from team3_remediation.remediation_agent import RemediationAgent
             from team3_remediation.schemas import ImpactAssessmentInput
             first = impact["impacts"][0]
+            gap_desc = first["explanation"]
+            if feedback:
+                gap_desc = f"{gap_desc}\n[Reviewer Revision Request]: {feedback}"
             payload = ImpactAssessmentInput(
                 impact_id=first["impact_id"], regulation_source=impact["regulation_title"],
                 clause_id=first["supporting_clause_id"], clause_text=first["supporting_clause_text"],
                 citations=event.get("citations", [first["supporting_clause_id"]]), nbfc_layer=profile.get("layer") or "UNKNOWN",
                 impacted_product=(profile.get("products_offered") or ["unspecified"])[0], impacted_journey="unspecified",
-                impacted_components=[first["business_area"]], gap_description=first["explanation"],
+                impacted_components=[first["business_area"]], gap_description=gap_desc,
                 risk_severity=first["severity"], verification_confidence=1.0)
             result = RemediationAgent().generate_remediation_plan(payload)
+            if feedback:
+                for ticket in result.tickets:
+                    ticket.acceptance_criteria.append(f"Reviewer Revision: {feedback}")
             return {**result.model_dump(mode="json"), "agent_version": self.agent_version,
                     "implementation_status": "NOT_STARTED", "closure_verified": False}
         except Exception as exc:

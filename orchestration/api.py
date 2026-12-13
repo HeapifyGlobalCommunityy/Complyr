@@ -43,6 +43,11 @@ def start_assessment(body: StartAssessment, tenant: str | None = Depends(actor))
     return service.start_assessment(body.tenant_id, body.event, body.profile, body.regulation)
 
 
+@router.get("/reviews/pending")
+def pending_reviews(tenant: str | None = Depends(actor)):
+    return {"reviews": service.pending_reviews(tenant)}
+
+
 @router.get("/runs/{workflow_id}")
 def status(workflow_id: str, tenant: str | None = Depends(actor)):
     value = service.status(workflow_id, tenant)
@@ -60,3 +65,4 @@ def resume(workflow_id: str, body: ResumeRequest, tenant: str | None = Depends(a
     try:
         return service.resume(workflow_id, {**body.model_dump(), "authenticated": True}, tenant)
     except (KeyError, PermissionError) as exc: raise HTTPException(403, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc))

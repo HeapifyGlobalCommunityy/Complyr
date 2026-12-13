@@ -68,6 +68,33 @@ class WorkflowStore:
         data["result"] = json.loads(data.pop("result_json")) if data["result_json"] else None
         return data
 
+    def list_pending_reviews(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        sql, args = "SELECT * FROM runs WHERE status='PAUSED'", []
+        if tenant_id is not None:
+            sql += " AND tenant_id=?"; args.append(tenant_id)
+        sql += " ORDER BY updated_at DESC"
+        pending = []
+        for row in self.conn.execute(sql, args):
+            result = json.loads(row["result_json"]) if row["result_json"] else {}
+            interrupts = result.get("__interrupt__") or []
+            payload = interrupts[0].get("value", {}) if interrupts and isinstance(interrupts[0], dict) else (
+                getattr(interrupts[0], "value", {}) if interrupts else {}
+            )
+            remediation = payload.get("remediation") or {}
+            pending.append({
+                "workflow_id": row["workflow_id"],
+                "graph": row["graph"],
+                "tenant_id": row["tenant_id"],
+                "status": row["status"],
+                "interrupt_kind": payload.get("kind"),
+                "remediation_id": remediation.get("remediation_id"),
+                "assigned_reviewers": remediation.get("assigned_reviewers", []),
+                "decision_gate": payload.get("decision_gate"),
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            })
+        return pending
+
     def append_event(self, workflow_id: str, tenant_id: str | None, event_type: str, payload: dict[str, Any]):
         raw = json.dumps(payload, sort_keys=True, default=str)
         self.conn.execute("INSERT INTO events(workflow_id,tenant_id,event_type,payload_json,payload_hash,created_at) VALUES (?,?,?,?,?,?)",

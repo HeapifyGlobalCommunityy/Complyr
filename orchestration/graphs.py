@@ -123,8 +123,10 @@ def build_assessment_graph(checkpointer=None):
 
     def remediation_node(state: AssessmentState):
         try:
-            value = remediation.invoke(state["impact"], state["nbfc_profile"], state["verified_change_event"])
-            return {"remediation": value, "status": "AWAITING_APPROVAL", "audit": audit_event(state, "remediation.drafted", remediation_id=value["remediation_id"])}
+            feedback = (state.get("approval") or {}).get("comments") if state.get("status") == "CHANGES_REQUESTED" else None
+            value = remediation.invoke(state["impact"], state["nbfc_profile"], state["verified_change_event"], feedback=feedback)
+            event_name = "remediation.redrafted" if feedback else "remediation.drafted"
+            return {"remediation": value, "status": "AWAITING_APPROVAL", "audit": audit_event(state, event_name, remediation_id=value["remediation_id"])}
         except Exception as exc: return _failure(state, "remediation", exc)
 
     def verification_review_node(state: AssessmentState):
@@ -170,6 +172,6 @@ def build_assessment_graph(checkpointer=None):
     graph.add_conditional_edges("verification_review", lambda s: s["status"], {"VERIFIED": "remediation", "FAILED_VERIFICATION": END})
     graph.add_edge("remediation", "remediation_gate")
     graph.add_edge("remediation_gate", "human_review")
-    graph.add_conditional_edges("human_review", lambda s: s["status"], {"PLAN_APPROVED": "audit", "PLAN_REJECTED": END, "CHANGES_REQUESTED": END})
+    graph.add_conditional_edges("human_review", lambda s: s["status"], {"PLAN_APPROVED": "audit", "PLAN_REJECTED": END, "CHANGES_REQUESTED": "remediation"})
     graph.add_edge("audit", END)
     return graph.compile(checkpointer=checkpointer)
