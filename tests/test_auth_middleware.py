@@ -116,3 +116,14 @@ def test_auth_database_failure_returns_service_unavailable(monkeypatch):
         headers={"Authorization": "Bearer reader"},
     )
     assert response.status_code == 503
+
+
+def test_api_docs_are_enabled_only_for_explicit_development_environment(monkeypatch):
+    monkeypatch.delenv("COMPLYR_ENV", raising=False)
+    assert auth_middleware.api_docs_enabled() is False
+
+    monkeypatch.setenv("COMPLYR_ENV", "production")
+    assert auth_middleware.api_docs_enabled() is False
+
+    monkeypatch.setenv("COMPLYR_ENV", "development")
+    assert auth_middleware.api_docs_enabled() is True

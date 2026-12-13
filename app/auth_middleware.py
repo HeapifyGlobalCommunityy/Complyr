@@ -1,5 +1,7 @@
 """Shared API-key authentication and scope enforcement for FastAPI apps."""
 
+import os
+
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
@@ -9,8 +11,15 @@ from app.authorization import required_scope_for_request
 from app.db import SessionLocal
 
 
+def api_docs_enabled() -> bool:
+    """Expose interactive API docs only in an explicitly selected dev environment."""
+    return os.getenv("COMPLYR_ENV", "production").strip().lower() in {"dev", "development", "local"}
+
+
 async def authenticate_scoped_request(request: Request, call_next):
-    public_paths = {"/health", "/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"}
+    public_paths = {"/health"}
+    if api_docs_enabled():
+        public_paths.update({"/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"})
     if request.url.path in public_paths or request.method == "OPTIONS":
         return await call_next(request)
 

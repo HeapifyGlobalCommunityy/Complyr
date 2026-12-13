@@ -13,7 +13,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from app.auth_middleware import authenticate_scoped_request
+from app.auth_middleware import api_docs_enabled, authenticate_scoped_request
 
 try:
     from .schemas import ImpactAssessmentInput, RemediationPlan, ReviewStatus
@@ -148,6 +148,9 @@ app = FastAPI(
     title="Complyr Remediation Agent API (Team 3)",
     description="Regulatory change to control action plane for Indian NBFCs (Tasks T23, T24, T25, T26)",
     version="1.0.0",
+    docs_url="/docs" if api_docs_enabled() else None,
+    redoc_url="/redoc" if api_docs_enabled() else None,
+    openapi_url="/openapi.json" if api_docs_enabled() else None,
 )
 
 

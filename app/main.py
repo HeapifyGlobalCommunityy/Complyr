@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import desc, func, select
 
-from app.auth_middleware import authenticate_scoped_request
+from app.auth_middleware import api_docs_enabled, authenticate_scoped_request
 from app.celery_app import celery_app
 from app.db import SessionLocal, init_db
 from app.models import Document, DocumentVersion, IngestionFailure, PipelineRunRecord, TextChunk
@@ -37,6 +37,9 @@ async def lifespan(fastapi_app: FastAPI):
 app = FastAPI(
     title="Complyr - RBI Compliance Operating System",
     version="0.4.0",
+    docs_url="/docs" if api_docs_enabled() else None,
+    redoc_url="/redoc" if api_docs_enabled() else None,
+    openapi_url="/openapi.json" if api_docs_enabled() else None,
     description=(
         "Unified Compliance OS API: Ingestion, Semantic Differentiator, "
         "Verifier, Remediation & Human Review, and Orchestration (Applicability runs as sidecar)."

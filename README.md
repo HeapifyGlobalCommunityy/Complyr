@@ -123,9 +123,9 @@ Copy-Item .env.example .env
 # Optional: set NVIDIA_API_KEY in .env for Nemotron-70B semantic diffing (falls back to heuristic parser otherwise)
 docker compose up --build -d
 ```
-- Swagger UI: **http://localhost:8000/docs**
+- Swagger UI: **http://localhost:8000/docs** when `COMPLYR_ENV=development` (the local `.env.example` enables it). In production, set `COMPLYR_ENV=production`; `/docs`, `/redoc`, and `/openapi.json` are disabled for both the main API and standalone Remediation API. `/health` remains public for container and load-balancer probes; the remediation-specific `/v1/compliance/remediate/health` requires a key with `remediation:read`.
 - The scheduled crawler continues to run via Celery Beat. Manual crawl and write operations require the matching `:write` scope.
-- **API keys and scopes:** application routes (except `/health` and API schema pages) require `Authorization: Bearer <api-key>`. Keys are tenant-bound. New keys default to all read scopes and no write scopes. Create or revoke keys from the API container with `python -m app.auth_cli`; the secret is printed only at creation. For example:
+- **API keys and scopes:** application routes (except `/health`, and development-only API schema pages) require `Authorization: Bearer <api-key>`. Keys are tenant-bound. New keys default to all read scopes and no write scopes. Create or revoke keys from the API container with `python -m app.auth_cli`; the secret is printed only at creation. For example:
   ```powershell
   docker compose exec api python -m app.auth_cli create-key --tenant-id acme-finance --tenant-name "Acme Finance" --key-name integration
   # A narrowly scoped key that can read documents and run semantic comparisons:
