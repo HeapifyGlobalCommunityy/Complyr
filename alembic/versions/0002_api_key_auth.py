@@ -1,7 +1,7 @@
 """Add NBFC tenant organizations and tenant-bound API keys.
 
 Revision ID: 0002_api_key_auth
-Revises: 0001_initial_schema
+Revises: 0002_pipeline_runs_tenant_id
 Create Date: 2026-12-10
 """
 from typing import Sequence, Union
@@ -11,17 +11,12 @@ import sqlalchemy as sa
 
 
 revision: str = "0002_api_key_auth"
-down_revision: Union[str, Sequence[str], None] = "0001_initial_schema"
+down_revision: Union[str, Sequence[str], None] = "0002_pipeline_runs_tenant_id"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "pipeline_runs",
-        sa.Column("tenant_id", sa.String(100), nullable=False, server_default="default"),
-    )
-    op.create_index("ix_pipeline_runs_tenant_id", "pipeline_runs", ["tenant_id"])
     op.create_table(
         "tenant_organizations",
         sa.Column("id", sa.String(100), primary_key=True),
@@ -50,5 +45,3 @@ def downgrade() -> None:
     op.drop_index("ix_api_keys_tenant_id", table_name="api_keys")
     op.drop_table("api_keys")
     op.drop_table("tenant_organizations")
-    op.drop_index("ix_pipeline_runs_tenant_id", table_name="pipeline_runs")
-    op.drop_column("pipeline_runs", "tenant_id")

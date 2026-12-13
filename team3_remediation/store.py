@@ -46,7 +46,7 @@ def save_plan(plan: RemediationPlan, tenant_id: str = "default") -> RemediationP
     return plan
 
 
-def get_plan(plan_id: str, tenant_id: str) -> Optional[RemediationPlan]:
+def get_plan(plan_id: str, tenant_id: str = "default") -> Optional[RemediationPlan]:
     """Load a RemediationPlan only within the authenticated tenant boundary."""
     with SessionLocal() as session:
         rec = session.scalar(select(RemediationPlanRecord).where(

@@ -1,129 +1,106 @@
 # Complyr — The Compliance Operating System for Indian NBFCs
 
-Complyr is an AI-native, API-first **Regulatory Change to Control** platform for Indian Non-Banking Financial Companies (NBFCs). It continuously ingests Reserve Bank of India (RBI) circulars, Master Directions, and notifications, detects semantic changes in regulatory obligations, determines NBFC-specific applicability and operational impact, verifies every claim against cited source spans ("grounded or silent"), and produces executable, human-approved remediation plans and immutable audit evidence.
+Complyr is an AI-native, API-first **Regulatory Change to Control** platform for Indian Non-Banking Financial Companies (NBFCs). It continuously ingests Reserve Bank of India (RBI) circulars, Master Directions, and notifications, detects semantic changes in regulatory obligations, determines NBFC-specific applicability and operational impact, verifies every claim against cited source spans ("grounded or silent"), and produces executable, human-approved remediation plans and hash-logged audit evidence.
 
-All five initial cohort PRs (#1–#5) are merged into `main`. This README documents **what is built and working today** versus **what remains** against the *Complyr v1.0 Product Specification (November 2026)*.
+All six cohort PRs (#1–#6) and **Core Integration & Wiring** are on `main`. This README documents **how much is done** and **what is left to be done** against the *Complyr v1.0 Product Specification (November 2026)*.
 
 ---
 
-## Status Summary
+## Overall Progress Snapshot
 
-| Workstream / Component | Spec Reference | Current State | Integration Status |
-|---|---|---|---|
-| **1. Ingestion Agent** (`app/`) | §5.1.1, Workstream 1 | **Done** | Wired in `app/main.py` & `app/db.py` (Docker) |
-| **2. Semantic Diff Agent** (`app/semantic_diff/`) | §5.1.2, Workstream 2 | **Done** | Wired in `app/main.py` (`/diff/*`) & `app/db.py` |
-| **3. Applicability & Impact Agents** (`Applicability-Agent/`) | §5.1.3–4, Workstream 2 | **Done (v1)** | Standalone FastAPI + SQLite; uses unified API-key validation and tenant-scoped profiles |
-| **4. Verifier Agent** (`verifier_agent/`) | §5.1.5, Workstream 3 | **Done (core)** | Standalone router + protocol ports (needs Postgres `CorpusRepo` / `TenantGraphRepo` adapters & mounting) |
-| **5. Remediation & Human Review Agents** (`team3_remediation/`) | §5.1.6 & §5.1.8 | **Done (core)** | Standalone router + in-memory store (needs DB persistence & mounting into `app/main.py`) |
-| **6. Audit Agent & Evidence Vault** | §5.1.7, Workstream 5 | **Partial** | SHA-256 plan/decision hashing exists in `team3_remediation/human_review.py`; full regulator-ready Evidence Vault & export packs not built |
-| **7. Obligation Graph & Compliance Fabric** | §3.1, §5 Layer 3–4 | **Not Started** | No unified graph (`Obligation → Applies To → Control → Evidence → Owner → System → Risk → Deadline`) |
-| **8. Privacy RAG (PRAG) & Dual-Rail Reasoning** | §3.1, Workstream 3 | **Not Started** | Tenant isolation, PII redaction, and purpose-bound retrieval not yet implemented |
-| **9. One-API-Key Surface & Experience Layer** | §5 Layer 1, §6 | **Partial** | Tenant-bound API-key authentication and named route scopes are implemented; user console, human login, unified SDK and product endpoints remain |
-| **10. KYC / V-CIP / AML Wedge** | §7 | **Not Started** | Only covered as demo scenarios in `team3_remediation`; dedicated `complyr.kyc()` module not built |
-| **11. Six Strategic Enterprise Additions** | §8.1–8.6 | **Not Started** | Atlas Intake, Market Standard, Assurance Portal, Sovereign BYOC, Lending Connectors, Shadow Run not built |
+| Area (Spec Reference) | Status | Notes |
+|---|---|---|
+| **Multi-Agent Core** (§5.1: Ingestion, Semantic Diff, Applicability, Impact, Verifier, Remediation, Human Review, Audit) | **Core Complete** | All agents implemented and unified under `app/main.py` (+ `Applicability-Agent` sidecar); `AuditAgent` currently produces workflow evidence manifests rather than full regulator-ready export packs |
+| **Core Integration & Wiring** | **Done** | Unified FastAPI entrypoint, Alembic PostgreSQL migrations, tenant-bound API-key auth & scopes, Postgres/Nemotron adapters, sidecar Docker Compose, and E2E Celery pipeline |
+| **Two-Tier Orchestration** (`orchestration/`) | **Done** | LangGraph regulatory + assessment workflows with bounded Jev decision gates, bearer/tenant checks, and SHA-256 audit manifests |
+| **Canonical Obligation Graph & Compliance Fabric** (§3.1, §5 L3–L4) | **Not Started** | No unified graph (`Obligation → Applies To → Control → Evidence → Owner → System → Risk → Deadline`) or living customer compliance state |
+| **Privacy RAG (PRAG) & Dual-Rail Reasoning** (§3.1, WS3) | **Not Started** | Tenant API-key isolation & entity scope exist, but PII redaction, policy-based access control, and purpose-bound retrieval are not built |
+| **One-API-Key Surface, SDK & Console** (§5 L1, §6) | **Partial** | Tenant-bound API-key auth & named route scopes are live; `watch()`/`check()`/`explain()`/`map()`/`remediate()`/`evidence()`/`kyc()`/`vendor()` SDK, unified Console, human login, Slack/Teams & mobile approvals remain |
+| **KYC / V-CIP / AML Wedge** (§7) | **Not Started** | Only represented as demo scenarios in `team3_remediation`; dedicated `complyr.kyc()` engine not built |
+| **Six Strategic Enterprise Additions** (§8.1–8.6) | **Not Started** | Atlas Intake, Market Standard, Assurance Portal, Sovereign BYOC, Native Lending Connectors, and 90-Day Shadow Run remain |
+| **Expanded Sources & Production Hardening** (§3.1, §11.1, §12) | **Not Started** | Non-RBI sources (PMLA, DPDP, FATF, MCA, SEBI), S3 storage, quality telemetry, and CI/CD remain |
 
 ---
 
 ## What Is Done (Detailed)
 
-### 1. Regulatory Ingestion Agent (`app/`) — Merged & Live
-Runs via Docker Compose (`api`, `worker`, `beat`, `postgres`, `redis`) and exposes FastAPI endpoints in `app/main.py`:
-- **Scheduled & manual crawling (`app/crawler.py`, `app/tasks.py`, `app/celery_app.py`):** Crawls four RBI sources (`rbi_notifications_rss`, `rbi_notifications`, `rbi_master_directions`, `rbi_nbfc_notifications`) daily at 2:00 AM IST via Celery Beat or on-demand via `POST /crawl`. Detects RBI human-verification / CAPTCHA blocks cleanly without crashing the run.
-- **Versioned canonical store (`app/models.py`, `app/storage.py`, `app/db.py`):** Stores immutable original PDFs on disk (`DOCUMENT_STORAGE_DIR`) keyed by `document_id` and `sha256`. Deduplicates unchanged PDFs across crawls while tracking new versions in `document_versions`.
-- **PDF extraction, OCR & quality signals (`app/extract.py`, `app/quality_backfill.py`):** Extracts text with PyMuPDF (`NFKC` normalization) and falls back page-by-page to Tesseract OCR when extracted text is `< 30` chars. Records per-page `page_quality` (`character_count`, `ocr_used`, `low_text` when `< 80` chars) exposed via `GET /documents/{id}/versions/{vid}/quality` and `GET /quality-review`.
-- **Citation-ready indexing & search:** Splits text into chunks with `page_number`, `section_heading`, `char_start`, `char_end`, and PostgreSQL `TSVECTOR` GIN index (`GET /search?q=...`).
-- **Failure recovery & manual import (`app/local_import.py`):** Persists download/extraction failures in `ingestion_failures` with `GET /failures`, `POST /failures/{id}/retry`, and `POST /failures/{id}/resolve`. Supports offline single-PDF and bulk `incoming/manifest.csv` imports.
+### 1. Unified API, Alembic Migrations & Multi-Tenancy (`app/main.py`, `app/db.py`, `alembic/`)
+- **Single FastAPI entrypoint (`app/main.py`):** Mounts Semantic Diff (`/diff/*`), Verifier (`/v1/verify*`, `/v1/verifications/*`), Remediation (`/v1/compliance/remediate*`), Orchestration (`/v1/orchestration/*`), Ingestion (`/crawl`, `/documents*`, `/search`, `/failures*`, `/quality-review`), and Pipeline (`/pipeline/trigger`, `/pipeline/runs`).
+- **Tenancy middleware:** Extracts `X-Tenant-ID` (default `"default"`) into `request.state.tenant_id`.
+- **Alembic migrations (`alembic/versions/0001_initial_schema.py`):** Versioned migrations run on startup (`init_db()`), managing 11 PostgreSQL tables: `documents`, `document_versions`, `text_chunks`, `ingestion_failures`, `semantic_diff_jobs`, `semantic_diff_items`, `tenant_entities`, `verification_records`, `remediation_plans`, `remediation_decisions`, and `pipeline_runs`.
 
-### 2. Semantic Differentiator Agent (`app/semantic_diff/`) — Merged & Live
-Mounted at `/diff` in `app/main.py` (`POST /diff/compare`, `GET /diff/jobs`, `GET /diff/jobs/{job_id}`) with `semantic_diff_jobs` and `semantic_diff_items` tables registered in `app/db.py`:
-- **Clause-level legal change detection (`app/semantic_diff/engine.py`):** Compares any two `DocumentVersion` records (or scoped page ranges) using **Nemotron-70B** (`NVIDIA_API_KEY` / `NVIDIA_BASE_URL`) with automatic fallback to a deterministic heuristic parser when no API key is configured or model output fails validation.
-- **Seven change categories & modality shifts (`app/semantic_diff/schemas.py`):** Classifies `NEW_OBLIGATION`, `PROHIBITED_ACTION`, `THRESHOLD_CHANGE`, `MODALITY_CHANGE`, `DEFINITION_CHANGE`, `RELAXATION_OR_REMOVAL`, and `DEADLINE_CHANGE`, along with modality shifts (`DISCRETIONARY_TO_MANDATORY`, etc.).
-- **Conservative alignment & citation grounding (`app/semantic_diff/quality.py`):** Aligns clauses via exact equivalence, heading match, and unambiguous sequence matching; locates exact character spans (`base_char_start/end`, `new_char_start/end`) and page numbers from ingestion chunks; flags uncertain alignments, unmatched provisions, or heuristic runs with `requires_human_review = True`.
-- **Tests:** 33-test regression suite in `app/semantic_diff/test_engine.py`.
+### 2. Regulatory Ingestion Agent (`app/crawler.py`, `app/extract.py`, `app/local_import.py`, `app/tasks.py`)
+- Crawls four RBI sources daily at 2:00 AM IST via Celery Beat or on-demand via `POST /crawl` (`rbi_notifications_rss`, `rbi_notifications`, `rbi_master_directions`, `rbi_nbfc_notifications`), with CAPTCHA/human-verification detection.
+- Deduplicates PDFs via SHA-256 hashes, stores immutable originals on disk (`DOCUMENT_STORAGE_DIR`), extracts text with PyMuPDF + Tesseract OCR fallback (`< 30` chars), records per-page `page_quality` signals (`< 80` chars flagged), and indexes chunks in PostgreSQL `TSVECTOR` GIN search.
+- Supports failure retry/resolve (`/failures/*`) and offline PDF/CSV import (`incoming/`).
 
-### 3. Applicability & Impact Agents (`Applicability-Agent/`) — Merged (Standalone)
-Implemented as a self-contained FastAPI + SQLite + Jinja2 web application (`Applicability-Agent/web/app.py`, `run.py`):
-- **Applicability Agent (`compli_core/agent3_applicability/engine.py`):** Evaluates RBI regulations against `NBFCProfile` attributes (Scale-Based Regulation layer: Base / Middle / Upper, deposit-taking status, asset size, products, digital lending / LSP usage, customer type) at both document-scope and clause-level, returning `ClauseEvidence`, confidence scores, missing-info flags, and human-review triggers for draft/consultation papers.
-- **Impact Agent (`compli_core/agent4_impact/engine.py`):** Maps applicable clauses to affected products, customer journeys, internal policies, controls, vendors, and reporting workflows.
-- **Decision Engine, Traceability & UI (`compli_core/decision_engine/`, `compli_core/pipeline/traceability.py`, `web/templates/`):** Full 15-template web console, seed data, PDF text extraction (`compli_core/utils/pdf_extractor.py`), and 7 test files under `Applicability-Agent/tests/`.
+### 3. Semantic Differentiator Agent (`app/semantic_diff/`)
+- Compares any two `DocumentVersion` records (or scoped page ranges) using **Nemotron-70B** (`NVIDIA_API_KEY`) with automatic fallback to a deterministic heuristic parser.
+- Classifies 7 change categories (`NEW_OBLIGATION`, `PROHIBITED_ACTION`, `THRESHOLD_CHANGE`, `MODALITY_CHANGE`, `DEFINITION_CHANGE`, `RELAXATION_OR_REMOVAL`, `DEADLINE_CHANGE`) and modality shifts, grounded to exact character offsets and page citations (`app/semantic_diff/test_engine.py`: 33 tests).
 
-### 4. Verifier Agent (`verifier_agent/`) — Merged (Standalone)
-Enforces **Principle #1: Grounded or silent** (`verifier_agent/verifier/agent.py`):
-- **Layer 1 — Deterministic checks (`deterministic.py`):** Verifies citations against `CorpusRepo` (document existence, `superseded`/`withdrawn` status, clause existence, fuzzy quote matching), rejects forbidden claims (e.g., claiming RBI endorsement or zero hallucinations), enforces k-anonymity floor (`min_cohort_size = 10`) on market practice insights, checks tenant entity isolation via `TenantGraphRepo`, checks clause-to-NBFC-profile applicability, and validates evidence hashes/timestamps.
-- **Layer 2 — LLM claim decomposition & entailment (`llm_checks.py`):** Splits output into atomic `regulatory` and `tenant_fact` claims and entails each against the cited source passage.
-- **Verdict & repair loop (`schemas.py`, `router.py`):** Produces `VerificationResult` (`verified`, `partially_verified`, `needs_human`, `failed`), `citation_coverage`, `confidence`, and `sha256`. Exposes `/v1/verify`, `/v1/verify/citations`, `/v1/verify/claims`, and `/v1/verifications/{id}` behind abstract `CorpusRepo` / `TenantGraphRepo` / `LLMClient` ports (`ports.py`). Includes `tests/test_verifier.py` and `demo.py`.
+### 4. Applicability & Impact Sidecar (`Applicability-Agent/`)
+- Containerized sidecar service (`applicability:8001` in `docker-compose.yml`) with FastAPI + SQLite + Jinja2 console.
+- Evaluates document-scope and clause-level applicability against `NBFCProfile` attributes (SBR layer Base/Middle/Upper, products, journeys, outsourcing), maps operational impact, and exposes `/api/regulatory-updates/ingest` and `/api/assessments`.
 
-### 5. Remediation & Human Review Agents (`team3_remediation/`) — Merged (Standalone)
-Translates verified impact gaps into executable actions (`team3_remediation/remediation_agent.py`, `human_review.py`, `api.py`, `workflow_graph.py`):
-- **Artifact generation:** Produces `PolicyRedline` diffs with RBI citations (T23), `ControlSpecification` entries, `EngineeringTicket` payloads for Jira/ServiceNow (T24), `ComplianceTestCase` QA specs (T24), and `VendorQuestionnaireItem` due-diligence items (T25).
-- **Risk- & confidence-gated human review (`HumanReviewAgent`):**
-  - `confidence < 0.80` → `BLOCKED_LOW_CONFIDENCE` (approval blocked).
-  - `HIGH` / `CRITICAL` risk & `confidence >= 0.85` → Requires quorum of `CHIEF_RISK_OFFICER`, `GENERAL_COUNSEL`, and `HEAD_OF_COMPLIANCE`.
-  - `MEDIUM` risk or `0.80 <= confidence < 0.85` → Requires `COMPLIANCE_MANAGER`.
-  - `LOW` risk → Auto-approved.
-- **Tamper-evident audit trail & dossier:** Computes SHA-256 plan and decision signature hashes, supports `CHANGES_REQUESTED` iteration loops, and exports an HTML/Word-compatible redline dossier (`test_remediation.py`).
+### 5. Verifier Agent & PostgreSQL Adapters (`verifier_agent/verifier/`)
+- Enforces **Principle #1: Grounded or silent** via deterministic checks (document status, clause existence, quote matching, forbidden claims, cohort k-anonymity `>= 10`, tenant entity scope, profile applicability, evidence hashes) and LLM claim decomposition + entailment.
+- Wired in `verifier_agent/verifier/ports.py` with PostgreSQL and LLM adapters:
+  - `PostgresCorpusRepo` (`get_document`, `get_clause` against `documents`, `document_versions`, `text_chunks`)
+  - `PostgresTenantGraphRepo` (`entity_exists` against `tenant_entities`)
+  - `PostgresVerificationStore` (`save`, `get` against `verification_records`)
+  - `NemotronLLMClient` (`complete_json` via `openai.AsyncOpenAI`)
+- Verified by 25 unit tests in `verifier_agent/tests/test_verifier.py`.
+
+### 6. Remediation & Human Review Agents (`team3_remediation/`)
+- Generates `PolicyRedline` diffs, `ControlSpecification` entries, `EngineeringTicket` payloads (Jira/ServiceNow), `ComplianceTestCase` QA specs, and `VendorQuestionnaireItem` questionnaires.
+- Enforces risk/confidence human-review quorums (`confidence < 0.80` blocked; `HIGH`/`CRITICAL` requires `CHIEF_RISK_OFFICER` + `GENERAL_COUNSEL` + `HEAD_OF_COMPLIANCE`; `MEDIUM` requires `COMPLIANCE_MANAGER`; `LOW` auto-approved) with SHA-256 audit hashes and HTML dossier export.
+- Persisted to PostgreSQL (`remediation_plans`, `remediation_decisions`) via `team3_remediation/store.py` (5 unit tests in `team3_remediation/test_remediation.py`).
+
+### 7. Two-Tier Orchestration & End-to-End Celery Pipeline (`orchestration/`, `app/pipeline.py`)
+- **`orchestration/` (PR #6):** LangGraph-backed two-tier workflows (`/v1/orchestration/regulatory`, `/v1/orchestration/assessments`, resume/audit endpoints) with bearer-token and `X-Tenant-ID` boundary checks, bounded Jev decision gates (`decision_gate.py`), and `AuditAgent` (`audit_agent.py`) producing SHA-256 evidence manifests (`tests/test_orchestration.py`).
+- **`app/pipeline.py`:** Automatically enqueues `run_compliance_pipeline_task` when `process_pdf_content()` ingests a new version (`AUTO_PIPELINE_ENABLED=true`), chaining **Ingestion → Semantic Diff → Applicability & Impact (sidecar) → Verifier → Remediation & Human Review** and logging execution traces in `pipeline_runs`.
 
 ---
 
-## What Is Left (Detailed Roadmap)
+## What Is Left To Be Done (Detailed Roadmap)
 
-### A. Core Integration & Wiring (Immediate Priority)
-1. **Unify `app/main.py` & `app/db.py`:**
-   - Mount `verifier_agent/verifier/router.py` and `team3_remediation/api.py` (converted to `APIRouter`) into `app/main.py`.
-   - Migrate `team3_remediation` from in-memory `PLANS_DB` to PostgreSQL tables.
-   - Either integrate `Applicability-Agent` (`compli_core`) into `app/` with shared PostgreSQL models or wire it cleanly as a sidecar service.
-   - Replace `Base.metadata.create_all` / ad-hoc `ALTER TABLE` statements with **Alembic** migrations.
-2. **Implement Verifier Postgres Adapters:**
-   - Implement `CorpusRepo` (`get_document`, `get_clause`) and `TenantGraphRepo` (`entity_exists`) in `verifier_agent/verifier/ports.py` against `documents`, `document_versions`, `text_chunks`, and tenant graph tables, plus a real `LLMClient` adapter.
-3. **End-to-End Multi-Agent Pipeline:**
-   - Wire `Ingestion` → `Semantic Diff` → `Applicability` → `Impact` → `Verifier` → `Remediation` → `Human Review` as an automated Celery workflow triggered whenever a new regulatory version is ingested.
+### A. Core Platform Capabilities (§3, §5, §6, §7)
+1. **Canonical Obligation Graph & Compliance Fabric:** Build the structured graph schema (`Obligation → Applies To → Control → Evidence → Owner → System → Risk → Deadline`) and the customer's living compliance fabric (policies, customer journeys, vendors, consent logs, data flows, tickets, approvals).
+2. **Privacy RAG (PRAG) & Dual-Rail Reasoning:** Implement PII redaction, policy-based access control, and purpose-bound retrieval separating customer data from regulatory corpus reasoning, plus the dual-rail reasoning pipeline (Rail 1: authoritative regulatory text + internal evidence; Rail 2: reasoning + impact analysis).
+3. **One-API-Key Experience Layer & SDK:** Replace header-only `X-Tenant-ID` / stub bearer checks with full API-key authentication & RBAC, build the unified `/v1/` SDK (`complyr.watch()`, `check()`, `explain()`, `map()`, `remediate()`, `evidence()`, `kyc()`, `vendor()`), unified customer Console, Slack/Teams integrations, and mobile reviewer approvals.
+4. **KYC, V-CIP & AML Wedge (`complyr.kyc()`):** Build regulation-aware KYC journey mapping, V-CIP control assurance (secure infrastructure, geo-tagging, timestamps, liveness/spoof detection, face matching, concurrent audit, forged identity reporting), risk-based periodic review recalculation, PMLA-aligned AML scenario library, sanctions/adverse media orchestration, KYC drift detection, and regulator-ready case files.
+5. **Continuous Vendor Risk (`complyr.vendor()`):** Continuous monitoring of LSPs, digital lending apps, cloud providers, collections agencies, and KYC vendors.
+6. **Full Audit Agent & Immutable Evidence Vault:** Expand `AuditAgent` manifests into a persistent, timestamped, hash-logged Evidence Vault with one-click regulator/board/statutory-audit evidence pack exports.
+7. **Expanded Regulatory Corpus:** Add crawlers/parsers beyond RBI for PMLA rules, DPDP guidance, FATF updates, MCA, SEBI, plus RBI FAQs, draft directions, and press releases.
 
-### B. Missing Core Intelligence & Product Surface (§3, §5, §6, §7)
-4. **Canonical Obligation Graph & Compliance Fabric:**
-   - Build the structured graph schema linking `Obligation → Applies To → Control → Evidence → Owner → System → Risk → Deadline` and the customer's living compliance state (policies, journeys, vendors, consent logs, data flows, tickets, approvals).
-5. **Privacy RAG (PRAG) & Dual-Rail Reasoning:**
-   - Implement strict tenant isolation, PII redaction, policy-based access control, and purpose-bound retrieval so customer data and internal policies remain segregated from regulatory corpus reasoning.
-   - Build the dual-rail reasoning pipeline (Rail 1: authoritative regulatory text + internal evidence; Rail 2: reasoning + impact analysis) gated by the Verifier Agent.
-6. **One-API-Key Experience Layer & SDK:**
-   - Extend the tenant-bound, scoped API-key auth with human user management and the unified `/v1/` endpoints and Python/REST SDK: `complyr.watch()`, `complyr.check()`, `complyr.explain()`, `complyr.map()`, `complyr.remediate()`, `complyr.evidence()`, `complyr.kyc()`, and `complyr.vendor()`.
-   - Build the unified customer Console, Slack/Teams notifications, and mobile approval flows.
-7. **KYC, V-CIP & AML Wedge (`complyr.kyc()`):**
-   - Build regulation-aware KYC journey mapping, V-CIP control assurance (geo-tagging, timestamps, liveness/spoof detection, face matching, concurrent audit, forged identity reporting), risk-based periodic review recalculation, PMLA-aligned AML scenario library, sanctions/adverse media orchestration, KYC drift detection, and regulator-ready case files.
-8. **Continuous Vendor Risk (`complyr.vendor()`):**
-   - Continuous monitoring of LSPs, digital lending apps, cloud providers, collections agencies, and KYC vendors.
-9. **Audit Agent & Immutable Evidence Vault:**
-   - Build the hash-logged, timestamped Evidence Vault storing every answer, decision, approval, and system change with one-click regulator/board/statutory-audit evidence pack exports.
-10. **Expanded Regulatory Corpus:**
-    - Add crawlers/parsers beyond RBI for PMLA rules, DPDP guidance, FATF updates, MCA, and SEBI material, plus RBI FAQs, draft directions, and press releases.
-
-### C. Six Strategic Enterprise Additions (§8.1–8.6)
-11. **Complyr Atlas Intake Layer:** Document-to-graph ETL pipeline (OCR, layout-aware parsing, clause extraction, vision agents for screenshots) ingesting Excel risk registers, SharePoint folders, PDF contracts, SOPs, board policies, and LOS/LMS exports with confidence scoring and batch human validation.
-12. **Complyr Market Standard (Peer Benchmarking):** Opt-in, anonymized cohort adoption insights with strict k-anonymity (minimum 10–15 NBFCs per cohort) and visible separation between RBI text, market practice, and AI recommendations.
-13. **Complyr Assurance Portal (Audit Access):** Read-only, time-bound, least-privilege portal for statutory auditors, internal audit, external counsel, board committees, and inspectors with sampling, exception review, immutable audit logs, and regulator-ready export mode.
-14. **Sovereign Deployment (BYOC & Private Models):** Containerized deployment tiers (Complyr Cloud, India VPC, BYOC/on-prem, Hybrid default) using localized open models (e.g., Llama 3, Gemma 2) so no customer PII, contracts, policies, or evidence leaves the approved boundary.
-15. **Native Lending Connectors (sequenced):**
+### B. Six Strategic Enterprise Additions (§8.1–8.6)
+8. **Complyr Atlas Intake Layer:** Document-to-graph ETL pipeline (OCR, layout-aware parsing, clause extraction, vision agents for screenshots/scans) ingesting Excel risk registers, SharePoint folders, PDF contracts, SOPs, board policies, and LOS/LMS exports with confidence scoring and batch human validation.
+9. **Complyr Market Standard (Peer Benchmarking):** Opt-in, anonymized cohort adoption insights with strict k-anonymity (`>= 10–15` NBFCs per cohort), visibly separating regulatory text, peer market practice, and AI recommendations.
+10. **Complyr Assurance Portal (Audit Access):** Read-only, time-bound, least-privilege portal for statutory auditors, internal audit, external counsel, board committees, and inspectors with sampling, exception review, immutable audit logs, and regulator-ready export mode.
+11. **Sovereign Deployment (BYOC & Private Models):** Containerized tiers (Complyr Cloud, India VPC, BYOC/on-prem, Hybrid default) using localized open models (e.g., Llama 3, Gemma 2) so no customer PII, contracts, policies, or evidence leaves the approved boundary.
+12. **Native Lending Connectors (sequenced):**
     - Document stores: SharePoint, Google Drive, Amazon S3, Azure Blob.
     - Importers: Excel / CSV / risk register importers.
     - Lending core: Nucleus FinnOne, Lentra, Salesforce Financial Services Cloud.
     - KYC/Fraud: Karza, Signzy, Perfios, IDfy.
     - Ticketing & Data: Jira, ServiceNow, Zendesk, Databricks, Snowflake, BigQuery.
-16. **Complyr Shadow Run (90-Day POC) & Scorecard:** Silent background comparison mode generating CRO Shadow Scorecards (changes detected, time to first impact assessment, coverage vs. human team, missed items, false positives/negatives, human correction rate, evidence completeness).
+13. **Complyr Shadow Run (90-Day POC) & Scorecard:** Silent background comparison mode generating CRO Shadow Scorecards (changes detected, time to first impact assessment, coverage vs. human team, missed items, false positives/negatives, human correction rate, evidence completeness).
 
-### D. Production Hardening & Quality Telemetry (§11.1, §12)
-17. **Quality metrics & observability:** Automated reporting of citation coverage, precision/recall of change detection and applicability, time-to-first-impact, human correction rate, evidence completeness, and latency/cost per check.
-18. **Infrastructure hardening:** Replace local PDF storage with S3-compatible object storage, add rate-limiting, conditional HTTP fetching (`ETag`/`If-Modified-Since`), secrets management, and CI/CD test pipelines across all modules.
+### C. Production Hardening & Quality Telemetry (§11.1, §12)
+14. **Quality metrics & observability:** Automated reporting of citation coverage, precision/recall of change detection and applicability, time-to-first-impact, human correction rate, evidence completeness per mapped control, and latency/cost per check.
+15. **Infrastructure hardening:** Replace local PDF storage with S3-compatible object storage, add conditional HTTP fetching (`ETag`/`If-Modified-Since`), rate-limiting, secrets management, and CI/CD test pipelines across all modules.
 
 ---
 
-## Running What's Available Locally
+## Running Locally
 
-### 1. Ingestion + Semantic Differentiator (Docker)
 ```powershell
 Copy-Item .env.example .env
-# Optional: set NVIDIA_API_KEY in .env for Nemotron-70B semantic diffing (falls back to heuristic parser otherwise)
+# Optional: set NVIDIA_API_KEY in .env for Nemotron-70B semantic diffing & Verifier LLM checks
 docker compose up --build -d
 ```
-- Swagger UI: **http://localhost:8000/docs** when `COMPLYR_ENV=development` (the local `.env.example` enables it). In production, set `COMPLYR_ENV=production`; `/docs`, `/redoc`, and `/openapi.json` are disabled for both the main API and standalone Remediation API. `/health` remains public for container and load-balancer probes; the remediation-specific `/v1/compliance/remediate/health` requires a key with `remediation:read`.
+- **Unified API (Ingestion, Diff, Verifier, Remediation, Orchestration, Pipeline):** `http://localhost:8000/docs` (when `COMPLYR_ENV=development`; in production set `COMPLYR_ENV=production` to disable `/docs`, `/redoc`, and `/openapi.json` for both the main API and standalone Remediation API). `/health` remains public for container and load-balancer probes; the remediation-specific `/v1/compliance/remediate/health` requires a key with `remediation:read`.
+- **Applicability Sidecar UI & API:** `http://localhost:8001`
 - The scheduled crawler continues to run via Celery Beat. Manual crawl and write operations require the matching `:write` scope.
 - **API keys and scopes:** application routes (except `/health`, and development-only API schema pages) require `Authorization: Bearer <api-key>`. Keys are tenant-bound. New keys default to all read scopes and no write scopes. Create or revoke keys from the API container with `python -m app.auth_cli`; the secret is printed only at creation. For example:
   ```powershell
@@ -162,11 +139,15 @@ docker compose up --build -d
   ```
   The default key can read the linked profile and assessments. Add `--scope applicability:write` when creating a key to allow profile changes, regulation ingestion, assessment creation, or review submissions.
 - **Tenant data boundaries:** NBFC profiles, applicability assessments, pipeline runs, verification records, remediation plans, and assessment workflow runs are isolated by the authenticated tenant. The RBI document corpus, search results, semantic-diff jobs, and regulatory framework library are shared reference data; ingestion failures and quality-review results are system-wide operational data. Running the Remediation API standalone still requires the same tenant API key and matching `remediation:read` or `remediation:write` scope.
-- Manual PDF import (if RBI returns a verification page):
+- **Manual PDF import (if RBI returns a verification page):**
   ```powershell
   docker compose exec worker python -m app.local_import `
     --source-url "https://rbidocs.rbi.org.in/..." `
     --title "Document title" /incoming/filename.pdf
+  ```
+- **Unit tests (host Python):**
+  ```powershell
+  pytest verifier_agent/tests/test_verifier.py team3_remediation/test_remediation.py tests/test_orchestration.py -v
   ```
 
 ### 2. Standalone Agent Services & Tests

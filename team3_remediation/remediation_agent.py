@@ -237,7 +237,7 @@ class RemediationAgent:
                     ],
                     priority=impact.risk_severity,
                     assignee_role="Lead Mobile Engineer - Identity Pod",
-                    suggested_deadline=impact.compliance_deadline
+                    suggested_deadline=impact.compliance_deadline.isoformat() if impact.compliance_deadline else None
                 )
             )
         else:
@@ -261,7 +261,7 @@ class RemediationAgent:
                     ],
                     priority=impact.risk_severity,
                     assignee_role="Lead Backend Engineer - Onboarding Pod",
-                    suggested_deadline=impact.compliance_deadline
+                    suggested_deadline=impact.compliance_deadline.isoformat() if impact.compliance_deadline else None
                 )
             )
 

@@ -145,3 +145,66 @@ def test_evidence_vault_hash_is_valid_sha256(agent, high_risk_gap):
     assert plan.audit_hash is not None, "Audit hash must not be None"
     assert len(plan.audit_hash) == 64, "Audit hash must be a 64-character SHA-256 string"
     assert all(c in "0123456789abcdef" for c in plan.audit_hash), "Hash must be valid hexadecimal"
+
+
+# -----------------------------------------------------------------------------
+# TEST 6: Review state machine (who may decide, when, and how often)
+# -----------------------------------------------------------------------------
+try:
+    from team3_remediation.human_review import ReviewStateError
+except ImportError:
+    from human_review import ReviewStateError
+
+
+def _decide(agent, plan, role, decision):
+    return agent.human_review_agent.record_decision(plan, "Reviewer", role, decision, "ok")
+
+
+def test_decision_ids_are_unique_across_plans(agent, high_risk_gap):
+    plan_a = agent.generate_remediation_plan(high_risk_gap)
+    plan_b = agent.generate_remediation_plan(high_risk_gap)
+    _decide(agent, plan_a, "GENERAL_COUNSEL", ReviewStatus.APPROVED)
+    _decide(agent, plan_b, "GENERAL_COUNSEL", ReviewStatus.APPROVED)
+    assert plan_a.review_decisions[0].decision_id != plan_b.review_decisions[0].decision_id
+
+
+def test_only_reviewer_outcomes_are_accepted(agent, high_risk_gap):
+    plan = agent.generate_remediation_plan(high_risk_gap)
+    for invalid in (ReviewStatus.DISPATCHED, ReviewStatus.DRAFT, ReviewStatus.PENDING_APPROVAL):
+        with pytest.raises(ValueError):
+            _decide(agent, plan, "GENERAL_COUNSEL", invalid)
+    assert plan.review_decisions == []
+
+
+def test_same_role_cannot_sign_twice(agent, high_risk_gap):
+    plan = agent.generate_remediation_plan(high_risk_gap)
+    _decide(agent, plan, "GENERAL_COUNSEL", ReviewStatus.APPROVED)
+    with pytest.raises(ReviewStateError):
+        _decide(agent, plan, "GENERAL_COUNSEL", ReviewStatus.APPROVED)
+
+
+def test_rejected_plan_cannot_be_approved_later(agent, high_risk_gap):
+    plan = agent.generate_remediation_plan(high_risk_gap)
+    _decide(agent, plan, "CHIEF_RISK_OFFICER", ReviewStatus.REJECTED)
+    with pytest.raises(ReviewStateError):
+        _decide(agent, plan, "GENERAL_COUNSEL", ReviewStatus.APPROVED)
+    assert plan.review_status == ReviewStatus.REJECTED
+
+
+def test_approved_plan_is_closed_to_further_decisions(agent, high_risk_gap):
+    gap = high_risk_gap.model_copy()
+    gap.risk_severity = RiskSeverity.MEDIUM
+    plan = agent.generate_remediation_plan(gap)
+    _decide(agent, plan, "COMPLIANCE_MANAGER", ReviewStatus.APPROVED)
+    assert plan.review_status == ReviewStatus.APPROVED
+    with pytest.raises(ReviewStateError):
+        _decide(agent, plan, "COMPLIANCE_MANAGER", ReviewStatus.REJECTED)
+
+
+def test_quorum_still_requires_all_three_executives(agent, high_risk_gap):
+    plan = agent.generate_remediation_plan(high_risk_gap)
+    _decide(agent, plan, "CHIEF_RISK_OFFICER", ReviewStatus.APPROVED)
+    _decide(agent, plan, "GENERAL_COUNSEL", ReviewStatus.APPROVED)
+    assert plan.review_status == ReviewStatus.PENDING_APPROVAL
+    _decide(agent, plan, "HEAD_OF_COMPLIANCE", ReviewStatus.APPROVED)
+    assert plan.review_status == ReviewStatus.APPROVED
