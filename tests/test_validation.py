@@ -58,7 +58,7 @@ def test_impact_input_deadline_must_be_a_date():
 
 
 # ---------- item 8: orchestration request bodies ----------
-AUTH = {"Authorization": "Bearer test-token-123", "X-Tenant-ID": "tenant-a"}
+AUTH = {"Authorization": "Bearer test-token-123"}
 DOCUMENT = {"document_id": "doc-1", "version_id": "v2", "title": "Directions",
             "content_hash": "new", "artifact_ref": "artifact://reg/v2"}
 
@@ -82,6 +82,7 @@ def client_and_service(monkeypatch):
     fake = RecordingService()
     monkeypatch.setattr(orchestration_api, "service", fake)
     app = FastAPI()
+    app.dependency_overrides[orchestration_api.actor] = lambda: "tenant-a"
     app.include_router(orchestration_api.router)
     return TestClient(app), fake
 

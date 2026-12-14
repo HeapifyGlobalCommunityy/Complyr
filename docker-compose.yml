@@ -42,6 +42,8 @@ services:
 
   applicability:
     build: ./Applicability-Agent
+    environment:
+      COMPLYR_AUTH_URL: http://api:8000/internal/auth/me
     ports:
       - "8001:8001"
     volumes:
