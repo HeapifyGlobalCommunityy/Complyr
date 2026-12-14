@@ -8,7 +8,7 @@ Implements:
 """
 
 from typing import Dict, Any, Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
 
 try:
     from .schemas import (
@@ -42,7 +42,7 @@ class RemediationState:
         self.history: List[str] = []
 
     def log(self, event: str):
-        timestamp = datetime.now().strftime("%H:%M:%S")
+        timestamp = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
         self.history.append(f"[{timestamp}] {event}")
 
 
@@ -65,7 +65,13 @@ class RemediationGraphWorkflow:
 
         # Generate the structured remediation plan
         state.plan = self.remediation_agent.generate_remediation_plan(state.impact_input)
-        state.log(f"Remediation plan {state.plan.remediation_id} drafted. Status: {state.plan.review_status.value}")
+        if state.plan.revision != state.iteration:
+            state.plan.revision = state.iteration
+            state.plan.audit_hash = self.human_review_agent.compute_plan_hash(state.plan)
+        state.log(
+            f"Remediation plan {state.plan.remediation_id} (rev {state.plan.revision}) drafted. "
+            f"Status: {state.plan.review_status.value}"
+        )
         return state
 
     # --- NODE 2: HUMAN REVIEW GATE (PAUSE / CHECKPOINT NODE) ---
