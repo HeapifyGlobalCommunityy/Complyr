@@ -1,15 +1,50 @@
 from datetime import date, datetime, timezone
 
 from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import TSVECTOR
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.authorization import DEFAULT_READ_SCOPES
 from app.db import Base
 
 
 def now_utc():
     return datetime.now(timezone.utc)
+
+
+class TenantOrganization(Base):
+    """Customer organization boundary. For this MVP each tenant represents one NBFC."""
+    __tablename__ = "tenant_organizations"
+    __table_args__ = (
+        UniqueConstraint(
+            "applicability_company_id",
+            name="uq_tenant_organizations_applicability_company_id",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    name: Mapped[str] = mapped_column(String(300))
+    registration_number: Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True)
+    applicability_company_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class APIKey(Base):
+    """Tenant-bound API credential. Only the one-way digest of the secret is stored."""
+    __tablename__ = "api_keys"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenant_organizations.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    secret_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    permission: Mapped[str] = mapped_column(String(30), default="read_only")
+    scopes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=lambda: list(DEFAULT_READ_SCOPES))
 
 
 class Document(Base):
@@ -147,6 +182,7 @@ class PipelineRunRecord(Base):
     base_version_id: Mapped[int | None] = mapped_column(
         ForeignKey("document_versions.id", ondelete="SET NULL"), nullable=True
     )
+    tenant_id: Mapped[str] = mapped_column(String(100), default="default", index=True)
     status: Mapped[str] = mapped_column(String(50), default="PENDING", index=True)
     diff_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     applicability_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

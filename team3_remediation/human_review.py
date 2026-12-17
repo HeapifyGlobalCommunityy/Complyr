@@ -6,6 +6,7 @@ and Principle 6: 'Everything is versioned, timestamped and hash logged'.
 
 import hashlib
 import json
+import uuid
 from datetime import datetime
 from typing import List, Optional, Dict
 from pydantic import BaseModel, Field
@@ -14,6 +15,13 @@ try:
     from .schemas import RemediationPlan, ReviewStatus, RiskSeverity, ReviewDecision
 except ImportError:
     from schemas import RemediationPlan, ReviewStatus, RiskSeverity, ReviewDecision
+
+# The only outcomes a human reviewer may record on a plan.
+REVIEWER_DECISIONS = frozenset({ReviewStatus.APPROVED, ReviewStatus.REJECTED, ReviewStatus.CHANGES_REQUESTED})
+
+
+class ReviewStateError(Exception):
+    """Decision conflicts with the plan's current review state (e.g. plan already closed)."""
 
 
 class ReviewDecision(BaseModel):
@@ -108,15 +116,22 @@ class HumanReviewAgent:
         comments: str
     ) -> RemediationPlan:
         """Records a human review decision and updates the plan status."""
+        if decision not in REVIEWER_DECISIONS:
+            raise ValueError(f"Decision must be one of {sorted(d.value for d in REVIEWER_DECISIONS)}, got '{decision.value}'")
         if reviewer_role not in plan.assigned_reviewers:
             raise PermissionError(f"Role '{reviewer_role}' is not in the assigned reviewers list: {plan.assigned_reviewers}")
+        if plan.review_status != ReviewStatus.PENDING_APPROVAL:
+            raise ReviewStateError(f"Plan is '{plan.review_status.value}'; decisions are only accepted while PENDING_APPROVAL")
+        if any(d.reviewer_role == reviewer_role for d in plan.review_decisions):
+            raise ReviewStateError(f"Role '{reviewer_role}' has already recorded a decision on this plan")
 
         # Compute signature hash for tamper-evident audit
         sig_input = f"{plan.remediation_id}:{plan.audit_hash}:{reviewer_name}:{reviewer_role}:{decision.value}:{comments}"
         sig_hash = hashlib.sha256(sig_input.encode("utf-8")).hexdigest()
 
         review_entry = ReviewDecision(
-            decision_id=f"DEC-{len(plan.review_decisions) + 1:04d}",
+            # Globally unique: decision_id is the primary key of remediation_decisions.
+            decision_id=f"DEC-{uuid.uuid4().hex[:16].upper()}",
             remediation_id=plan.remediation_id,
             reviewer_name=reviewer_name,
             reviewer_role=reviewer_role,

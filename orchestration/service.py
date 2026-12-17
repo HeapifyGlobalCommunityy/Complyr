@@ -10,7 +10,7 @@ from typing import Any
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
-from .contracts import ApprovalDecision, SCHEMA_VERSION
+from .contracts import ApprovalDecision, SCHEMA_VERSION, utcnow
 from .graphs import build_assessment_graph, build_regulatory_graph
 from .store import WorkflowStore
 
@@ -41,30 +41,73 @@ class OrchestrationService:
     def key(value: Any) -> str:
         return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
-    def start_regulatory(self, document: dict[str, Any], previous_document: dict[str, Any] | None = None):
+    def start_regulatory(
+        self,
+        document: dict[str, Any],
+        previous_document: dict[str, Any] | None = None,
+        *,
+        run_async: bool = False,
+    ):
         idem = self.key({"document": document.get("content_hash"), "previous": (previous_document or {}).get("content_hash")})
         workflow_id = f"reg-{uuid.uuid4()}"
-        actual, created = self.store.create_run(workflow_id, "regulatory", None, idem)
-        if not created: return self.store.get_run(actual)
         initial = {"schema_version": SCHEMA_VERSION, "workflow_id": workflow_id, "idempotency_key": idem,
                    "document": document, "previous_document": previous_document, "status": "RUNNING", "audit": []}
-        result = self.regulatory_graph.invoke(initial, {"configurable": {"thread_id": workflow_id}})
-        self._persist(workflow_id, None, result)
-        return result
+        actual, created = self.store.create_run(workflow_id, "regulatory", None, idem, initial_state=initial)
+        if not created:
+            return self.store.get_run(actual)
+        if run_async:
+            return self.store.get_run(workflow_id)
+        return self._invoke_and_persist(self.regulatory_graph, workflow_id, None, initial)
 
-    def start_assessment(self, tenant_id: str, event: dict[str, Any], profile: dict[str, Any], regulation: dict[str, Any]):
+    def start_assessment(
+        self,
+        tenant_id: str,
+        event: dict[str, Any],
+        profile: dict[str, Any],
+        regulation: dict[str, Any],
+        *,
+        run_async: bool = False,
+    ):
         if not tenant_id or profile.get("id") != tenant_id:
             raise PermissionError("tenant_id must match the NBFC profile boundary")
         idem = self.key({"event": event["event_id"], "tenant": tenant_id})
         workflow_id = f"assess-{uuid.uuid4()}"
-        actual, created = self.store.create_run(workflow_id, "assessment", tenant_id, idem)
-        if not created: return self.store.get_run(actual, tenant_id)
         initial = {"schema_version": SCHEMA_VERSION, "workflow_id": workflow_id, "tenant_id": tenant_id,
                    "idempotency_key": idem, "verified_change_event": event, "nbfc_profile": profile,
                    "regulation": regulation, "status": "RUNNING", "audit": []}
-        result = self.assessment_graph.invoke(initial, {"configurable": {"thread_id": workflow_id}})
-        self._persist(workflow_id, tenant_id, result)
-        return result
+        actual, created = self.store.create_run(workflow_id, "assessment", tenant_id, idem, initial_state=initial)
+        if not created:
+            return self.store.get_run(actual, tenant_id)
+        if run_async:
+            return self.store.get_run(workflow_id, tenant_id)
+        return self._invoke_and_persist(self.assessment_graph, workflow_id, tenant_id, initial)
+
+    def execute_background(self, workflow_id: str, tenant_id: str | None = None):
+        """Run a queued RUNNING workflow in a background task without crashing the worker."""
+        run = self.store.get_run(workflow_id, tenant_id)
+        if not run or run["status"] != "RUNNING" or not run.get("initial_state"):
+            return
+        graph = self.assessment_graph if run["graph"] == "assessment" else self.regulatory_graph
+        try:
+            self._invoke_and_persist(graph, workflow_id, tenant_id, run["initial_state"])
+        except Exception:
+            pass
+
+    def retry(self, workflow_id: str, tenant_id: str | None = None):
+        """Retry a FAILED workflow using its persisted initial state (new thread checkpoint)."""
+        run = self.store.get_run(workflow_id, tenant_id)
+        if not run:
+            raise KeyError("workflow not found in tenant scope")
+        if run["status"] != "FAILED":
+            raise ValueError(f"Only FAILED workflows can be retried (current status: {run['status']})")
+        initial = run.get("initial_state")
+        if not initial:
+            raise ValueError("Workflow cannot be retried because initial state was not recorded")
+        self.store.reset_for_retry(workflow_id)
+        self.store.append_event(workflow_id, tenant_id, "workflow.retried", {"workflow_id": workflow_id, "at": utcnow()})
+        graph = self.assessment_graph if run["graph"] == "assessment" else self.regulatory_graph
+        retry_config_id = f"{workflow_id}-retry-{uuid.uuid4().hex[:8]}"
+        return self._invoke_and_persist(graph, workflow_id, run["tenant_id"] or None, initial, thread_id=retry_config_id)
 
     def resume(self, workflow_id: str, decision: dict[str, Any], tenant_id: str | None = None):
         approval = ApprovalDecision(**decision)
@@ -89,9 +132,36 @@ class OrchestrationService:
 
         self.store.save_approval(workflow_id, approval.model_dump(mode="json"))
         graph = self.assessment_graph if run["graph"] == "assessment" else self.regulatory_graph
-        result = graph.invoke(Command(resume=approval.model_dump(mode="json")), {"configurable": {"thread_id": workflow_id}})
-        self._persist(workflow_id, run["tenant_id"], result)
-        return result
+        return self._invoke_and_persist(graph, workflow_id, run["tenant_id"], Command(resume=approval.model_dump(mode="json")))
+
+    def _invoke_and_persist(
+        self,
+        graph: Any,
+        workflow_id: str,
+        tenant_id: str | None,
+        payload: Any,
+        *,
+        thread_id: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            result = graph.invoke(payload, {"configurable": {"thread_id": thread_id or workflow_id}})
+            self._persist(workflow_id, tenant_id, result)
+            return result
+        except Exception as exc:
+            failure_result = {
+                "workflow_id": workflow_id,
+                "status": "FAILED",
+                "error": {
+                    "stage": "orchestration",
+                    "type": type(exc).__name__,
+                    "message": str(exc),
+                    "retryable": True,
+                },
+                "audit": [{"at": utcnow(), "event": "workflow.failed", "workflow_id": workflow_id,
+                           "tenant_id": tenant_id, "details": {"type": type(exc).__name__, "message": str(exc)}}],
+            }
+            self._persist(workflow_id, tenant_id, failure_result)
+            raise
 
     def pending_reviews(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
         return self.store.list_pending_reviews(tenant_id)
@@ -110,6 +180,17 @@ class OrchestrationService:
         self.store.update_run(workflow_id, status, to_store)
         for event in result.get("audit", []):
             self.store.append_event(workflow_id, tenant_id, event["event"], event)
+
+    def list_runs(
+        self,
+        *,
+        tenant_id: str | None = None,
+        graph: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ):
+        return self.store.list_runs(tenant_id=tenant_id, graph=graph, status=status, limit=limit, offset=offset)
 
     def status(self, workflow_id: str, tenant_id: str | None = None): return self.store.get_run(workflow_id, tenant_id)
     def history(self, workflow_id: str, tenant_id: str | None = None): return self.store.history(workflow_id, tenant_id)

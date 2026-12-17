@@ -5,16 +5,32 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from .adapters import (ApplicabilityAdapter, AuditAdapter, ImpactAdapter, IngestionAdapter,
-                       RemediationAdapter, SemanticDiffAdapter, VerifierAdapter)
+from .adapters import (AgentUnavailable, ApplicabilityAdapter, AuditAdapter, ImpactAdapter,
+                       IngestionAdapter, RemediationAdapter, SemanticDiffAdapter, VerifierAdapter,
+                       run_with_retry)
 from .contracts import AssessmentState, RegulatoryState, audit_event, utcnow
 from .decision_gate import (JevDecisionGate, applicability_review_gate,
                             regulatory_review_gate, remediation_review_gate)
 
 
 def _failure(state: dict[str, Any], stage: str, exc: Exception) -> dict[str, Any]:
-    return {"status": "FAILED", "error": {"stage": stage, "type": type(exc).__name__, "message": str(exc)},
-            "audit": audit_event(state, "stage.failed", stage=stage, error_type=type(exc).__name__)}
+    retryable = isinstance(exc, AgentUnavailable)
+    return {
+        "status": "FAILED",
+        "error": {
+            "stage": stage,
+            "type": type(exc).__name__,
+            "message": str(exc),
+            "retryable": retryable,
+        },
+        "audit": audit_event(
+            state,
+            "stage.failed",
+            stage=stage,
+            error_type=type(exc).__name__,
+            retryable=retryable,
+        ),
+    }
 
 
 def build_regulatory_graph(checkpointer=None):
@@ -29,7 +45,7 @@ def build_regulatory_graph(checkpointer=None):
 
     def diff_node(state: RegulatoryState):
         try:
-            value = differ.invoke(state["ingestion"], state.get("previous_document"))
+            value = run_with_retry(lambda: differ.invoke(state["ingestion"], state.get("previous_document")))
             return {"diff": value, "status": "DIFFED", "audit": audit_event(state, "semantic_diff.completed", count=len(value["changes"]))}
         except Exception as exc: return _failure(state, "semantic_diff", exc)
 
@@ -88,7 +104,7 @@ def build_assessment_graph(checkpointer=None):
 
     def app_node(state: AssessmentState):
         try:
-            value = applicability.invoke(state["nbfc_profile"], state["regulation"])
+            value = run_with_retry(lambda: applicability.invoke(state["nbfc_profile"], state["regulation"]))
             return {"applicability": value, "status": value["decision"], "audit": audit_event(state, "applicability.completed", decision=value["decision"])}
         except Exception as exc: return _failure(state, "applicability", exc)
 
@@ -111,7 +127,7 @@ def build_assessment_graph(checkpointer=None):
 
     def impact_node(state: AssessmentState):
         try:
-            value = impact.invoke(state["applicability"], state["nbfc_profile"], state["regulation"])
+            value = run_with_retry(lambda: impact.invoke(state["applicability"], state["nbfc_profile"], state["regulation"]))
             return {"impact": value, "status": "IMPACTED", "audit": audit_event(state, "impact.completed", count=value["total_impacts_count"])}
         except Exception as exc: return _failure(state, "impact", exc)
 
@@ -124,7 +140,9 @@ def build_assessment_graph(checkpointer=None):
     def remediation_node(state: AssessmentState):
         try:
             feedback = (state.get("approval") or {}).get("comments") if state.get("status") == "CHANGES_REQUESTED" else None
-            value = remediation.invoke(state["impact"], state["nbfc_profile"], state["verified_change_event"], feedback=feedback)
+            value = run_with_retry(
+                lambda: remediation.invoke(state["impact"], state["nbfc_profile"], state["verified_change_event"], feedback=feedback)
+            )
             event_name = "remediation.redrafted" if feedback else "remediation.drafted"
             return {"remediation": value, "status": "AWAITING_APPROVAL", "audit": audit_event(state, event_name, remediation_id=value["remediation_id"])}
         except Exception as exc: return _failure(state, "remediation", exc)

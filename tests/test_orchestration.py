@@ -131,3 +131,108 @@ def test_dispatch_partial_failure(service):
     results = service.dispatch(event(), [profile("tenant-a"), profile("tenant-b")], {"tenant-a": regulation()})
     assert "result" in results[0]
     assert results[1]["error"]["type"] == "KeyError"
+
+
+def test_list_runs_filtering_and_tenant_isolation(service):
+    paused = service.start_assessment("tenant-a", event(), profile("tenant-a"), regulation())
+    closed = service.start_assessment("tenant-b", {"event_id": "rce-2", "citations": []}, profile("tenant-b", applicable=False), regulation())
+    assert paused["workflow_id"] != closed["workflow_id"]
+
+    tenant_a_runs = service.list_runs(tenant_id="tenant-a", graph="assessment")
+    assert len(tenant_a_runs) == 1
+    assert tenant_a_runs[0]["workflow_id"] == paused["workflow_id"]
+    assert tenant_a_runs[0]["progress"]["is_paused"] is True
+    assert tenant_a_runs[0]["progress"]["interrupt_kind"] == "IMPACT_VERIFICATION_REVIEW"
+
+    closed_runs = service.list_runs(tenant_id="tenant-b", status="CLOSED_NOT_APPLICABLE")
+    assert len(closed_runs) == 1
+    assert "applicability" in closed_runs[0]["progress"]["completed_stages"]
+
+
+def test_unhandled_graph_crash_marks_run_failed(service, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("checkpointer timeout")
+
+    monkeypatch.setattr(service.regulatory_graph, "invoke", boom)
+    doc = {"document_id": "doc-crash", "version_id": "v1", "title": "Crash Doc", "content_hash": "h-crash",
+           "artifact_ref": "artifact://reg/crash"}
+    with pytest.raises(RuntimeError, match="checkpointer timeout"):
+        service.start_regulatory(doc)
+
+    runs = service.list_runs(graph="regulatory", status="FAILED")
+    assert len(runs) == 1
+    assert runs[0]["progress"]["current_stage"] == "orchestration"
+    assert runs[0]["progress"]["error"]["retryable"] is True
+
+
+def test_retry_recovers_failed_run_and_rejects_completed(service, monkeypatch):
+    original_invoke = service.regulatory_graph.invoke
+    calls = {"n": 0}
+
+    def flaky_invoke(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("transient graph failure")
+        return original_invoke(*args, **kwargs)
+
+    monkeypatch.setattr(service.regulatory_graph, "invoke", flaky_invoke)
+    doc = {"document_id": "doc-retry", "version_id": "v2", "title": "Retry Doc", "content_hash": "h-retry",
+           "artifact_ref": "artifact://reg/retry",
+           "semantic_changes": [{"new_text_span": "shall report", "citation": "rbi:doc-retry#1", "requires_human_review": False}]}
+    old = {"document_id": "doc-retry", "version_id": "v1", "content_hash": "h-old", "artifact_ref": "artifact://reg/old"}
+    with pytest.raises(RuntimeError):
+        service.start_regulatory(doc, old)
+
+    failed_run = service.list_runs(graph="regulatory", status="FAILED")[0]
+    recovered = service.retry(failed_run["workflow_id"])
+    assert recovered["status"] == "COMPLETED"
+    assert service.status(failed_run["workflow_id"])["status"] == "COMPLETED"
+
+    with pytest.raises(ValueError, match="Only FAILED"):
+        service.retry(failed_run["workflow_id"])
+
+
+def test_transient_adapter_error_retries_before_succeeding():
+    from orchestration.adapters import AgentUnavailable, run_with_retry
+
+    attempts = {"count": 0}
+
+    def flaky():
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise AgentUnavailable("temporary 503")
+        return "ok"
+
+    assert run_with_retry(flaky, max_attempts=2, backoff_seconds=0.0) == "ok"
+    assert attempts["count"] == 2
+
+
+def test_orchestration_api_runs_retry_and_async(service, monkeypatch):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    import orchestration.api as orch_api
+
+    monkeypatch.setattr(orch_api, "service", service)
+    test_app = FastAPI()
+
+    @test_app.middleware("http")
+    async def inject_scoped_tenant(request: Request, call_next):
+        request.state.tenant_id = "tenant-a"
+        return await call_next(request)
+
+    test_app.include_router(orch_api.router)
+    client = TestClient(test_app)
+
+    resp = client.post("/v1/orchestration/assessments", json={
+        "tenant_id": "tenant-a", "event": event(), "profile": profile("tenant-a"),
+        "regulation": regulation(), "run_async": True,
+    })
+    assert resp.status_code == 200
+    wf_id = resp.json()["workflow_id"]
+
+    list_resp = client.get("/v1/orchestration/runs?graph=assessment")
+    assert list_resp.status_code == 200
+    assert any(r["workflow_id"] == wf_id for r in list_resp.json()["runs"])
+
+    missing_retry = client.post("/v1/orchestration/runs/nonexistent/retry")
+    assert missing_retry.status_code == 404

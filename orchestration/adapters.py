@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 from .contracts import ApplicabilityDecision, VerificationDecision, utcnow
 from .audit_agent import AuditAgent
@@ -11,6 +12,30 @@ from .audit_agent import AuditAgent
 class AdapterError(RuntimeError): pass
 class AgentUnavailable(AdapterError): pass
 class InvalidAgentOutput(AdapterError): pass
+
+
+T = TypeVar("T")
+
+
+def run_with_retry(
+    fn: Callable[[], T],
+    *,
+    max_attempts: int = 2,
+    backoff_seconds: float = 0.25,
+    retryable: tuple[type[Exception], ...] = (AgentUnavailable,),
+) -> T:
+    """Retry transient adapter calls with short exponential backoff."""
+    last_exc: Exception | None = None
+    for attempt in range(1, max(1, max_attempts) + 1):
+        try:
+            return fn()
+        except retryable as exc:
+            last_exc = exc
+            if attempt >= max_attempts:
+                raise
+            time.sleep(backoff_seconds * attempt)
+    assert last_exc is not None
+    raise last_exc
 
 
 class IngestionAdapter:
@@ -30,17 +55,74 @@ class SemanticDiffAdapter:
     agent_version = "app.semantic_diff/main"
 
     def invoke(self, ingestion: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, Any]:
-        # Existing semantic agent persists its output; orchestration consumes that structured result.
-        supplied = ingestion["document"].get("semantic_changes")
+        # Support pre-supplied changes (unit tests / offline payloads) as well as live Postgres diffing.
+        doc = ingestion["document"]
+        supplied = doc.get("semantic_changes")
         if previous is None and supplied is None:
             return {"changes": [], "review_required": True, "reason": "previous version missing",
                     "agent_version": self.agent_version}
-        changes = supplied or []
+        if supplied is not None:
+            changes = supplied
+        else:
+            changes, review_required, job_id = self._run_live_diff(doc, previous or {})
+            return {
+                "job_id": job_id,
+                "changes": changes,
+                "review_required": review_required,
+                "agent_version": self.agent_version,
+            }
+
         for change in changes:
             if not change.get("new_text_span") or not change.get("citation"):
                 raise InvalidAgentOutput("semantic change lacks exact text span or citation")
         return {"changes": changes, "review_required": any(c.get("requires_human_review", False) for c in changes),
                 "agent_version": self.agent_version}
+
+    def _run_live_diff(
+        self, doc: dict[str, Any], previous: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], bool, int]:
+        try:
+            base_version_id = int(previous["version_id"])
+            new_version_id = int(doc["version_id"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise InvalidAgentOutput(f"live semantic diff requires integer version_id values: {exc}") from exc
+
+        try:
+            from app.db import SessionLocal
+            from app.semantic_diff.engine import ComparisonInputError, execute_semantic_diff
+        except Exception as exc:
+            raise AgentUnavailable(f"semantic diff engine unavailable: {exc}") from exc
+
+        try:
+            with SessionLocal() as session:
+                job = execute_semantic_diff(session, base_version_id, new_version_id)
+                doc_id = doc.get("document_id", "")
+                changes = [
+                    {
+                        "id": item.id,
+                        "change_category": item.change_category,
+                        "modality_shift": item.modality_shift,
+                        "clause_reference": item.clause_reference,
+                        "title": item.title,
+                        "summary": item.summary,
+                        "base_text_span": item.base_text_span,
+                        "base_page": item.base_page,
+                        "new_text_span": item.new_text_span,
+                        "new_page": item.new_page,
+                        "citation": f"rbi:{doc_id}#v{new_version_id}:p{item.new_page}:{item.new_char_start}-{item.new_char_end}",
+                        "confidence_score": item.confidence_score,
+                        "requires_human_review": item.requires_human_review,
+                    }
+                    for item in job.items
+                ]
+                review_required = job.status == "REVIEW_REQUIRED" or any(
+                    c["requires_human_review"] for c in changes
+                )
+                return changes, review_required, job.id
+        except ComparisonInputError as exc:
+            raise InvalidAgentOutput(f"invalid semantic diff scope: {exc}") from exc
+        except Exception as exc:
+            raise AgentUnavailable(f"semantic diff execution failed: {exc}") from exc
 
 
 class ApplicabilityAdapter:

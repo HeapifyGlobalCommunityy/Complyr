@@ -29,8 +29,10 @@ services:
     volumes:
       - ./app:/app/app
       - ./orchestration:/app/orchestration
+      - ./Applicability-Agent:/app/Applicability-Agent:ro
       - ./verifier_agent:/app/verifier_agent
       - ./team3_remediation:/app/team3_remediation
+      - ./tests:/app/tests
       - ./alembic:/app/alembic
       - ./alembic.ini:/app/alembic.ini
       - ./data:/data
@@ -42,6 +44,8 @@ services:
 
   applicability:
     build: ./Applicability-Agent
+    environment:
+      COMPLYR_AUTH_URL: http://api:8000/internal/auth/me
     ports:
       - "8001:8001"
     volumes:
@@ -54,8 +58,10 @@ services:
     volumes:
       - ./app:/app/app
       - ./orchestration:/app/orchestration
+      - ./Applicability-Agent:/app/Applicability-Agent:ro
       - ./verifier_agent:/app/verifier_agent
       - ./team3_remediation:/app/team3_remediation
+      - ./tests:/app/tests
       - ./alembic:/app/alembic
       - ./alembic.ini:/app/alembic.ini
       - ./data:/data

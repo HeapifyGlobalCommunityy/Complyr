@@ -1,0 +1,58 @@
+[
+  {
+    "id": "nbfc-001",
+    "name": "FintechPulse Digital Credit Ltd (Fictional Demo)",
+    "registration_number": "DEMO-NBFC-001",
+    "layer": "NBFC-BL",
+    "is_deposit_taking": false,
+    "asset_size_cr": 450.0,
+    "products_offered": ["personal_loan", "instant_credit", "msme_loan"],
+    "digital_lending_enabled": true,
+    "uses_lending_service_providers": true,
+    "customer_types": ["retail", "msme"],
+    "geographies": ["pan_india"],
+    "business_activities": ["digital_lending"]
+  },
+  {
+    "id": "nbfc-002",
+    "name": "Apex Infra Finance Ltd (Fictional Demo)",
+    "registration_number": "DEMO-NBFC-002",
+    "layer": "NBFC-ML",
+    "is_deposit_taking": false,
+    "asset_size_cr": 6500.0,
+    "products_offered": ["infra_loan", "corporate_debt", "project_finance"],
+    "digital_lending_enabled": false,
+    "uses_lending_service_providers": false,
+    "customer_types": ["corporate"],
+    "geographies": ["pan_india"],
+    "business_activities": ["infrastructure_financing"]
+  },
+  {
+    "id": "nbfc-003",
+    "name": "Swarna Suraksha Gold Loans Ltd (Fictional Demo)",
+    "registration_number": "DEMO-NBFC-003",
+    "layer": "NBFC-BL",
+    "is_deposit_taking": false,
+    "asset_size_cr": 1200.0,
+    "products_offered": ["gold_loan", "agri_gold_loan"],
+    "digital_lending_enabled": false,
+    "uses_lending_service_providers": false,
+    "customer_types": ["retail", "agriculture"],
+    "geographies": ["south", "rural_tier_3_4"],
+    "business_activities": ["branch_based_gold_lending"]
+  },
+  {
+    "id": "nbfc-005",
+    "name": "Incomplete Test Entity Ltd (Fictional Demo)",
+    "registration_number": "DEMO-NBFC-005",
+    "layer": null,
+    "is_deposit_taking": null,
+    "asset_size_cr": null,
+    "products_offered": [],
+    "digital_lending_enabled": null,
+    "uses_lending_service_providers": null,
+    "customer_types": [],
+    "geographies": [],
+    "business_activities": []
+  }
+]

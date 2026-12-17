@@ -153,16 +153,18 @@ def test_unauthorized_role_and_double_resume_blocked(hitl_service):
 
 
 def test_hitl_api_pending_and_resume_endpoints(hitl_service, monkeypatch):
+    from types import SimpleNamespace
+
     monkeypatch.setattr(orchestration_api, "service", hitl_service)
 
     workflow_id = _pause_at_remediation_review(hitl_service, "tenant-a")
 
-    # Auth dependency check
+    # Auth dependency check (missing tenant_id on request.state -> 401)
     with pytest.raises(HTTPException) as auth_exc:
-        orchestration_api.actor(authorization="Invalid", x_tenant_id="tenant-a")
+        orchestration_api.actor(SimpleNamespace(state=SimpleNamespace()))
     assert auth_exc.value.status_code == 401
 
-    tenant = orchestration_api.actor(authorization="Bearer valid-test-token", x_tenant_id="tenant-a")
+    tenant = orchestration_api.actor(SimpleNamespace(state=SimpleNamespace(tenant_id="tenant-a")))
     pending = orchestration_api.pending_reviews(tenant=tenant)
     assert len(pending["reviews"]) == 1
     assert pending["reviews"][0]["workflow_id"] == workflow_id

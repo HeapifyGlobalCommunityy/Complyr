@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
+from sqlalchemy import select
+
 from app.db import SessionLocal
 from app.models import RemediationDecisionRecord, RemediationPlanRecord
 
@@ -19,6 +21,8 @@ def save_plan(plan: RemediationPlan, tenant_id: str = "default") -> RemediationP
     now = datetime.now(timezone.utc)
     with SessionLocal() as session:
         existing = session.get(RemediationPlanRecord, plan.remediation_id)
+        if existing is not None and existing.tenant_id != tenant_id:
+            raise PermissionError("Remediation plan belongs to another tenant")
         if existing is None:
             rec = RemediationPlanRecord(
                 remediation_id=plan.remediation_id,
@@ -42,10 +46,13 @@ def save_plan(plan: RemediationPlan, tenant_id: str = "default") -> RemediationP
     return plan
 
 
-def get_plan(plan_id: str) -> Optional[RemediationPlan]:
-    """Load a RemediationPlan from PostgreSQL by ID."""
+def get_plan(plan_id: str, tenant_id: str = "default") -> Optional[RemediationPlan]:
+    """Load a RemediationPlan only within the authenticated tenant boundary."""
     with SessionLocal() as session:
-        rec = session.get(RemediationPlanRecord, plan_id)
+        rec = session.scalar(select(RemediationPlanRecord).where(
+            RemediationPlanRecord.remediation_id == plan_id,
+            RemediationPlanRecord.tenant_id == tenant_id,
+        ))
         if rec is None:
             return None
         return RemediationPlan.model_validate(rec.plan_json)
@@ -61,6 +68,8 @@ def record_decision_in_db(
     plan_dict = plan.model_dump(mode="json")
     with SessionLocal() as session:
         rec = session.get(RemediationPlanRecord, plan.remediation_id)
+        if rec is not None and rec.tenant_id != tenant_id:
+            raise PermissionError("Remediation plan belongs to another tenant")
         if rec is None:
             rec = RemediationPlanRecord(
                 remediation_id=plan.remediation_id,
