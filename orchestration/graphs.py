@@ -141,7 +141,8 @@ def build_assessment_graph(checkpointer=None):
         try:
             feedback = (state.get("approval") or {}).get("comments") if state.get("status") == "CHANGES_REQUESTED" else None
             value = run_with_retry(
-                lambda: remediation.invoke(state["impact"], state["nbfc_profile"], state["verified_change_event"], feedback=feedback)
+                lambda: remediation.invoke(state["impact"], state["nbfc_profile"], state["verified_change_event"],
+                                              confidence=state["applicability"]["confidence_score"], feedback=feedback)
             )
             event_name = "remediation.redrafted" if feedback else "remediation.drafted"
             return {"remediation": value, "status": "AWAITING_APPROVAL", "audit": audit_event(state, event_name, remediation_id=value["remediation_id"])}
