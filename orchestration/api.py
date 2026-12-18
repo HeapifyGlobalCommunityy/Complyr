@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
+from .adapters import AgentUnavailable, InvalidAgentOutput
 from .service import OrchestrationService
 
 router = APIRouter(prefix="/v1/orchestration", tags=["orchestration"])
@@ -30,6 +31,7 @@ class ProfileIn(BaseModel):
 class StartRegulatory(BaseModel):
     document: DocumentIn
     previous_document: dict | None = None
+    run_async: bool = False
 
 
 class StartAssessment(BaseModel):
@@ -37,6 +39,7 @@ class StartAssessment(BaseModel):
     event: ChangeEventIn
     profile: ProfileIn
     regulation: dict  # validated by the Applicability agent's RegulatoryDocument model
+    run_async: bool = False
 
 
 class ResumeRequest(BaseModel):
@@ -53,22 +56,69 @@ def actor(request: Request) -> str:
     return tenant_id
 
 
+def _raise_http(exc: Exception):
+    if isinstance(exc, PermissionError):
+        raise HTTPException(403, str(exc)) from exc
+    if isinstance(exc, KeyError):
+        raise HTTPException(404, str(exc)) from exc
+    if isinstance(exc, (ValueError, InvalidAgentOutput)):
+        raise HTTPException(422, str(exc)) from exc
+    if isinstance(exc, AgentUnavailable):
+        raise HTTPException(502, str(exc)) from exc
+    raise HTTPException(500, f"Workflow execution failed: {exc}") from exc
+
+
 @router.post("/regulatory")
-def start_regulatory(body: StartRegulatory, _: str | None = Depends(actor)):
-    return service.start_regulatory(body.document.model_dump(), body.previous_document)
+def start_regulatory(
+    body: StartRegulatory,
+    background_tasks: BackgroundTasks,
+    _: str | None = Depends(actor),
+):
+    try:
+        result = service.start_regulatory(body.document.model_dump(), body.previous_document, run_async=body.run_async)
+        if body.run_async and result and result.get("status") == "RUNNING":
+            background_tasks.add_task(service.execute_background, result["workflow_id"], None)
+        return result
+    except Exception as exc:
+        _raise_http(exc)
 
 
 @router.post("/assessments")
-def start_assessment(body: StartAssessment, tenant: str | None = Depends(actor)):
+def start_assessment(
+    body: StartAssessment,
+    background_tasks: BackgroundTasks,
+    tenant: str | None = Depends(actor),
+):
     if body.tenant_id is not None and tenant != body.tenant_id:
         raise HTTPException(403, "tenant boundary mismatch")
-    return service.start_assessment(tenant, body.event.model_dump(), body.profile.model_dump(), body.regulation)
+    try:
+        result = service.start_assessment(
+            tenant, body.event.model_dump(), body.profile.model_dump(), body.regulation, run_async=body.run_async
+        )
+        if body.run_async and result and result.get("status") == "RUNNING":
+            background_tasks.add_task(service.execute_background, result["workflow_id"], tenant)
+        return result
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.get("/runs")
+def list_runs(
+    graph: str | None = Query(None, pattern="^(regulatory|assessment)$"),
+    status: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    tenant: str | None = Depends(actor),
+):
+    runs = service.list_runs(tenant_id=tenant, graph=graph, status=status, limit=limit, offset=offset)
+    return {"runs": runs, "count": len(runs)}
 
 
 @router.get("/runs/{workflow_id}")
 def status(workflow_id: str, tenant: str | None = Depends(actor)):
     value = service.status(workflow_id, tenant)
-    if not value: raise HTTPException(404, "run not found")
+    if not value:
+        raise HTTPException(404, "run not found")
     return value
 
 
@@ -77,8 +127,17 @@ def history(workflow_id: str, tenant: str | None = Depends(actor)):
     return service.history(workflow_id, tenant)
 
 
+@router.post("/runs/{workflow_id}/retry")
+def retry(workflow_id: str, tenant: str | None = Depends(actor)):
+    try:
+        return service.retry(workflow_id, tenant)
+    except Exception as exc:
+        _raise_http(exc)
+
+
 @router.post("/runs/{workflow_id}/resume")
 def resume(workflow_id: str, body: ResumeRequest, tenant: str | None = Depends(actor)):
     try:
         return service.resume(workflow_id, {**body.model_dump(), "authenticated": True}, tenant)
-    except (KeyError, PermissionError) as exc: raise HTTPException(403, str(exc))
+    except Exception as exc:
+        _raise_http(exc)
