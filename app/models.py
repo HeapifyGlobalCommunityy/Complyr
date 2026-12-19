@@ -153,6 +153,12 @@ class RemediationPlanRecord(Base):
     decisions: Mapped[list["RemediationDecisionRecord"]] = relationship(
         back_populates="plan", cascade="all, delete-orphan"
     )
+    actions: Mapped[list["RemediationActionRecord"]] = relationship(
+        back_populates="plan", cascade="all, delete-orphan"
+    )
+    evidence_items: Mapped[list["RemediationResolutionEvidenceRecord"]] = relationship(
+        back_populates="plan", cascade="all, delete-orphan"
+    )
 
 
 class RemediationDecisionRecord(Base):
@@ -191,3 +197,111 @@ class PipelineRunRecord(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AuditEvidenceEntry(Base):
+    """Append-only, SHA-256 hash-chained Audit Evidence Vault entries."""
+    __tablename__ = "audit_evidence_entries"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "workflow_id", "sequence_no", name="uq_audit_evidence_tenant_wf_seq"),
+        Index("ix_audit_evidence_entries_tenant_wf_seq", "tenant_id", "workflow_id", "sequence_no"),
+    )
+
+    entry_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(100), index=True)
+    workflow_id: Mapped[str] = mapped_column(String(100), index=True)
+    sequence_no: Mapped[int] = mapped_column(Integer)
+    event_type: Mapped[str] = mapped_column(String(100), index=True)
+    subject_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    subject_id: Mapped[str | None] = mapped_column(String(200), index=True, nullable=True)
+    actor_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    actor_role: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    payload_json: Mapped[dict] = mapped_column(JSONB)
+    payload_sha256: Mapped[str] = mapped_column(String(64))
+    prev_entry_hash: Mapped[str] = mapped_column(String(64))
+    entry_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    artifact_ref: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    artifact_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class AuditEvidencePack(Base):
+    """Persisted Audit Evidence Manifests and export metadata."""
+    __tablename__ = "audit_evidence_packs"
+    __table_args__ = (
+        Index("ix_audit_evidence_packs_tenant_wf", "tenant_id", "workflow_id"),
+    )
+
+    pack_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(100), index=True)
+    workflow_id: Mapped[str] = mapped_column(String(100), index=True)
+    evidence_pack_ref: Mapped[str] = mapped_column(String(500))
+    manifest_hash: Mapped[str] = mapped_column(String(64), index=True)
+    manifest_json: Mapped[dict] = mapped_column(JSONB)
+    artifact_refs: Mapped[list] = mapped_column(JSONB, default=list)
+    event_count: Mapped[int] = mapped_column(Integer, default=0)
+    agent_version: Mapped[str] = mapped_column(String(100), default="orchestration.audit/1.0")
+    export_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class RemediationActionRecord(Base):
+    """Individual trackable remediation tasks generated from an approved RemediationPlan."""
+    __tablename__ = "remediation_actions"
+    __table_args__ = (
+        UniqueConstraint("remediation_id", "artifact_type", "artifact_key", name="uq_remediation_action_item"),
+        Index("ix_remediation_actions_tenant_rem", "tenant_id", "remediation_id"),
+        Index("ix_remediation_actions_tenant_status", "tenant_id", "status"),
+    )
+
+    action_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    remediation_id: Mapped[str] = mapped_column(
+        ForeignKey("remediation_plans.remediation_id", ondelete="CASCADE"), index=True
+    )
+    tenant_id: Mapped[str] = mapped_column(String(100), default="default", index=True)
+    artifact_type: Mapped[str] = mapped_column(String(50), index=True)
+    artifact_key: Mapped[str] = mapped_column(String(200))
+    title: Mapped[str] = mapped_column(String(500))
+    owner_role: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(String(50), default="OPEN", index=True)
+    external_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+    plan: Mapped[RemediationPlanRecord] = relationship(back_populates="actions")
+    evidence_items: Mapped[list["RemediationResolutionEvidenceRecord"]] = relationship(
+        back_populates="action", cascade="all, delete-orphan"
+    )
+
+
+class RemediationResolutionEvidenceRecord(Base):
+    """Resolution evidence submitted and verified for a RemediationActionRecord."""
+    __tablename__ = "remediation_resolution_evidence"
+    __table_args__ = (
+        Index("ix_remediation_evidence_tenant_rem", "tenant_id", "remediation_id"),
+        Index("ix_remediation_evidence_tenant_action", "tenant_id", "action_id"),
+    )
+
+    evidence_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    remediation_id: Mapped[str] = mapped_column(
+        ForeignKey("remediation_plans.remediation_id", ondelete="CASCADE"), index=True
+    )
+    action_id: Mapped[str] = mapped_column(
+        ForeignKey("remediation_actions.action_id", ondelete="CASCADE"), index=True
+    )
+    tenant_id: Mapped[str] = mapped_column(String(100), default="default", index=True)
+    evidence_type: Mapped[str] = mapped_column(String(100), index=True)
+    description: Mapped[str] = mapped_column(Text)
+    artifact_ref: Mapped[str] = mapped_column(String(500))
+    artifact_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    submitted_by: Mapped[str] = mapped_column(String(200))
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    verification_verdict: Mapped[str] = mapped_column(String(50), default="PENDING", index=True)
+    verification_issues: Mapped[list] = mapped_column(JSONB, default=list)
+    vault_entry_id: Mapped[str | None] = mapped_column(
+        ForeignKey("audit_evidence_entries.entry_id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+    plan: Mapped[RemediationPlanRecord] = relationship(back_populates="evidence_items")
+    action: Mapped[RemediationActionRecord] = relationship(back_populates="evidence_items")

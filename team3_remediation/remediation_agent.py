@@ -12,10 +12,10 @@ Generates:
 - Rich Visual Dossier Generator (HTML/Word compatible with redlines)
 """
 
+import html as html_lib
 import uuid
-import os
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 
 try:
     from .schemas import (
@@ -86,7 +86,7 @@ class RemediationAgent:
         plan = RemediationPlan(
             remediation_id=plan_id,
             impact_id=impact.impact_id,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             summary=summary,
             policy_redlines=redlines,
             control_specifications=controls,
@@ -351,15 +351,21 @@ class RemediationAgent:
     # --------------------------------------------------------------------------
     # REPORT DOSSIER GENERATOR (HTML / Word Compatible)
     # --------------------------------------------------------------------------
-    def export_html_word_dossier(self, plan: RemediationPlan, output_path: str):
-        """Generates a professional, styled dossier compatible with Word and web browsers."""
+    def render_html_word_dossier(self, plan: RemediationPlan) -> str:
+        """Renders a styled HTML/Word-compatible dossier string in memory (thread-safe)."""
+        esc = lambda value: html_lib.escape(str(value or ""), quote=False)
         status_color = "#27ae60" if plan.review_status.value == "APPROVED" else "#f6b93b"
         status_text_color = "white" if plan.review_status.value == "APPROVED" else "#1a1a1a"
+        created_utc = (
+            plan.created_at.astimezone(timezone.utc)
+            if plan.created_at.tzinfo is not None
+            else plan.created_at
+        )
         html = f"""<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
-<title>Complyr Remediation Dossier - {plan.remediation_id}</title>
+<title>Complyr Remediation Dossier - {esc(plan.remediation_id)}</title>
 <style>
   body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 40px; color: #1a1a1a; }}
   h1 {{ color: #0a3d62; border-bottom: 2px solid #0a3d62; padding-bottom: 10px; }}
@@ -377,20 +383,20 @@ class RemediationAgent:
 <body>
 
 <h1>Complyr Compliance Remediation Dossier</h1>
-<p><strong>Plan ID:</strong> {plan.remediation_id} | <strong>Status:</strong> <span class="badge" style="background-color: {status_color}; color: {status_text_color};">{plan.review_status.value}</span> | <strong>Generated:</strong> {plan.created_at.strftime('%Y-%m-%d %H:%M:%S UTC')}</p>
-<p><strong>Scope:</strong> {plan.summary}</p>
+<p><strong>Plan ID:</strong> {esc(plan.remediation_id)} | <strong>Revision:</strong> {plan.revision} | <strong>Status:</strong> <span class="badge" style="background-color: {status_color}; color: {status_text_color};">{esc(plan.review_status.value)}</span> | <strong>Generated:</strong> {created_utc.strftime('%Y-%m-%d %H:%M:%S UTC')}</p>
+<p><strong>Scope:</strong> {esc(plan.summary)}</p>
 
 <h2>1. Legal Policy & Contract Redlines</h2>
 """
         for r in plan.policy_redlines:
             html += f"""
 <div class="card">
-  <strong>Target:</strong> {r.document_target} &mdash; <em>{r.target_clause_ref}</em><br/>
+  <strong>Target:</strong> {esc(r.document_target)} &mdash; <em>{esc(r.target_clause_ref)}</em><br/>
   <div class="redline-box">
-    <p><strong>Current Text:</strong><br/><span class="deleted">"{r.current_clause_text}"</span></p>
-    <p><strong>Proposed Redline:</strong><br/><span class="added">"{r.proposed_clause_text}"</span></p>
+    <p><strong>Current Text:</strong><br/><span class="deleted">"{esc(r.current_clause_text)}"</span></p>
+    <p><strong>Proposed Redline:</strong><br/><span class="added">"{esc(r.proposed_clause_text)}"</span></p>
   </div>
-  <small><strong>Regulatory Rationale:</strong> {r.rationale} | <strong>Citations:</strong> {', '.join(r.citations)}</small>
+  <small><strong>Regulatory Rationale:</strong> {esc(r.rationale)} | <strong>Citations:</strong> {esc(', '.join(r.citations))}</small>
 </div>
 """
 
@@ -400,10 +406,10 @@ class RemediationAgent:
         for c in plan.control_specifications:
             html += f"""
 <div class="card">
-  <strong>Control ID:</strong> {c.control_id} &mdash; <strong>{c.title}</strong><br/>
-  <p>{c.description}</p>
-  <small><strong>Type:</strong> {c.control_type} | <strong>Frequency:</strong> {c.frequency} | <strong>Owner:</strong> {c.owner_role}</small><br/>
-  <small><strong>Audit Evidence:</strong> {c.evidence_required}</small>
+  <strong>Control ID:</strong> {esc(c.control_id)} &mdash; <strong>{esc(c.title)}</strong><br/>
+  <p>{esc(c.description)}</p>
+  <small><strong>Type:</strong> {esc(c.control_type)} | <strong>Frequency:</strong> {esc(c.frequency)} | <strong>Owner:</strong> {esc(c.owner_role)}</small><br/>
+  <small><strong>Audit Evidence:</strong> {esc(c.evidence_required)}</small>
 </div>
 """
 
@@ -413,14 +419,14 @@ class RemediationAgent:
         for t in plan.tickets:
             html += f"""
 <div class="card">
-  <strong>Ticket ID:</strong> {t.ticket_id} [<span class="badge badge-high">{t.priority.value}</span>] &mdash; <strong>{t.title}</strong><br/>
-  <p><strong>Assignee Role:</strong> {t.assignee_role} | <strong>System:</strong> {t.target_system.value}</p>
+  <strong>Ticket ID:</strong> {esc(t.ticket_id)} [<span class="badge badge-high">{esc(t.priority.value)}</span>] &mdash; <strong>{esc(t.title)}</strong><br/>
+  <p><strong>Assignee Role:</strong> {esc(t.assignee_role)} | <strong>System:</strong> {esc(t.target_system.value)}</p>
   <p><strong>Acceptance Criteria:</strong></p>
   <ul>
 """
             for ac in t.acceptance_criteria:
-                html += f"    <li>{ac}</li>\n"
-            html += f"""  </ul>
+                html += f"    <li>{esc(ac)}</li>\n"
+            html += """  </ul>
 </div>
 """
 
@@ -430,9 +436,9 @@ class RemediationAgent:
         for tc in plan.test_cases:
             html += f"""
 <div class="card">
-  <strong>Test ID:</strong> {tc.test_id} ({tc.test_type}) &mdash; <strong>{tc.title}</strong><br/>
-  <p><strong>Preconditions:</strong> {tc.preconditions}</p>
-  <p><strong>Expected Result:</strong> {tc.expected_result}</p>
+  <strong>Test ID:</strong> {esc(tc.test_id)} ({esc(tc.test_type)}) &mdash; <strong>{esc(tc.title)}</strong><br/>
+  <p><strong>Preconditions:</strong> {esc(tc.preconditions)}</p>
+  <p><strong>Expected Result:</strong> {esc(tc.expected_result)}</p>
 </div>
 """
 
@@ -442,17 +448,17 @@ class RemediationAgent:
         for v in plan.vendor_items:
             html += f"""
 <div class="card">
-  <strong>Target Vendor:</strong> {v.vendor_target} &mdash; <strong>{v.requirement_topic}</strong><br/>
-  <p><strong>Inquiry:</strong> "{v.question_text}"</p>
-  <small><strong>Acceptable Proof:</strong> {v.acceptable_evidence}</small>
+  <strong>Target Vendor:</strong> {esc(v.vendor_target)} &mdash; <strong>{esc(v.requirement_topic)}</strong><br/>
+  <p><strong>Inquiry:</strong> "{esc(v.question_text)}"</p>
+  <small><strong>Acceptable Proof:</strong> {esc(v.acceptable_evidence)}</small>
 </div>
 """
 
         html += f"""
 <h2>6. Governance & Cryptographic Evidence Vault</h2>
-<p><strong>Mandatory Approver Roles:</strong> {', '.join(plan.assigned_reviewers)}</p>
+<p><strong>Mandatory Approver Roles:</strong> {esc(', '.join(plan.assigned_reviewers))}</p>
 <p><strong>Evidence Vault Hash (SHA-256 Tamper-Proof):</strong></p>
-<div class="hash-box">{plan.audit_hash}</div>
+<div class="hash-box">{esc(plan.audit_hash)}</div>
 
 <h2>7. Regulatory Audit Trail: Human Decisions</h2>
 <p><em>Immutable log of all human actions: Who reviewed, When they reviewed, and What they decided.</em></p>
@@ -463,6 +469,7 @@ class RemediationAgent:
   <thead>
     <tr style="background-color: #2f3640; color: white; text-align: left;">
       <th style="padding: 10px; border: 1px solid #dcdde1;">Decision ID</th>
+      <th style="padding: 10px; border: 1px solid #dcdde1;">Rev</th>
       <th style="padding: 10px; border: 1px solid #dcdde1;">Reviewer (WHO)</th>
       <th style="padding: 10px; border: 1px solid #dcdde1;">Role</th>
       <th style="padding: 10px; border: 1px solid #dcdde1;">Decision (WHAT)</th>
@@ -475,15 +482,18 @@ class RemediationAgent:
 """
             for d in plan.review_decisions:
                 decision_badge = "#27ae60" if d.decision.value == "APPROVED" else "#e74c3c"
+                ts_utc = d.timestamp.astimezone(timezone.utc) if d.timestamp.tzinfo is not None else d.timestamp
+                sig_preview = (d.signature_hash or "")[:16]
                 html += f"""
     <tr style="background-color: #ffffff; border-bottom: 1px solid #dcdde1;">
-      <td style="padding: 8px; border: 1px solid #dcdde1; font-weight: bold;">{d.decision_id}</td>
-      <td style="padding: 8px; border: 1px solid #dcdde1;">{d.reviewer_name}</td>
-      <td style="padding: 8px; border: 1px solid #dcdde1;"><code>{d.reviewer_role}</code></td>
-      <td style="padding: 8px; border: 1px solid #dcdde1;"><span style="background-color:{decision_badge}; color:white; padding:3px 8px; border-radius:3px; font-weight:bold;">{d.decision.value}</span></td>
-      <td style="padding: 8px; border: 1px solid #dcdde1;">{d.timestamp.strftime('%Y-%m-%d %H:%M:%S')}</td>
-      <td style="padding: 8px; border: 1px solid #dcdde1;">{d.comments}</td>
-      <td style="padding: 8px; border: 1px solid #dcdde1; font-family: monospace; font-size: 11px; color: #2980b9;">{d.signature_hash[:16]}...</td>
+      <td style="padding: 8px; border: 1px solid #dcdde1; font-weight: bold;">{esc(d.decision_id)}</td>
+      <td style="padding: 8px; border: 1px solid #dcdde1;">{d.revision}</td>
+      <td style="padding: 8px; border: 1px solid #dcdde1;">{esc(d.reviewer_name)}</td>
+      <td style="padding: 8px; border: 1px solid #dcdde1;"><code>{esc(d.reviewer_role)}</code></td>
+      <td style="padding: 8px; border: 1px solid #dcdde1;"><span style="background-color:{decision_badge}; color:white; padding:3px 8px; border-radius:3px; font-weight:bold;">{esc(d.decision.value)}</span></td>
+      <td style="padding: 8px; border: 1px solid #dcdde1;">{ts_utc.strftime('%Y-%m-%d %H:%M:%S')}</td>
+      <td style="padding: 8px; border: 1px solid #dcdde1;">{esc(d.comments)}</td>
+      <td style="padding: 8px; border: 1px solid #dcdde1; font-family: monospace; font-size: 11px; color: #2980b9;">{esc(sig_preview)}...</td>
     </tr>
 """
             html += """
@@ -497,12 +507,17 @@ class RemediationAgent:
 </div>
 """
 
-        html += f"""
+        html += """
 <br/><hr/>
 <small><em>Generated by Complyr Operating System for Indian NBFCs. Confidential regulatory assurance artifact.</em></small>
 </body>
 </html>
 """
+        return html
+
+    def export_html_word_dossier(self, plan: RemediationPlan, output_path: str):
+        """Generates a professional, styled dossier compatible with Word and web browsers."""
+        html = self.render_html_word_dossier(plan)
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(html)
         return output_path

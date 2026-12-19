@@ -24,6 +24,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, func, inspect, select  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
+from app import auth_middleware  # noqa: E402
+from app.auth import create_tenant_key  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import _ALEMBIC_INI, _PROJECT_ROOT  # noqa: E402
 import app.main as main_app  # noqa: E402
@@ -56,9 +58,10 @@ def engine():
 
 @pytest.fixture(autouse=True)
 def test_session(engine, monkeypatch):
-    # Store functions use the module-level SessionLocal; bind it to the test DB.
+    # Store and auth middleware functions use module-level SessionLocal; bind them to the test DB.
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     monkeypatch.setattr(store, "SessionLocal", Session)
+    monkeypatch.setattr(auth_middleware, "SessionLocal", Session)
     return Session
 
 
@@ -105,16 +108,20 @@ def test_first_decision_on_two_plans_is_persisted_for_both(test_session):
             assert count == 1, f"decision for {plan.remediation_id} was not persisted"
 
 
+def _auth_headers(test_session, tenant_id: str, scopes: tuple[str, ...]) -> dict[str, str]:
+    with test_session() as session:
+        raw_key = create_tenant_key(
+            session,
+            tenant_id=tenant_id,
+            tenant_name=f"Tenant {tenant_id}",
+            key_name=f"key-{tenant_id}",
+            scopes=scopes,
+        )
+    return {"Authorization": f"Bearer {raw_key}"}
+
+
 def _client() -> TestClient:
-    app = FastAPI()
-
-    @app.middleware("http")
-    async def tenant_middleware(request: Request, call_next):  # same contract as app/main.py
-        request.state.tenant_id = request.headers.get("X-Tenant-ID", "default")
-        return await call_next(request)
-
-    app.include_router(remediation_api.router)
-    return TestClient(app)
+    return TestClient(remediation_api.app)
 
 
 # ---------- item 2: tenant-scoped reads ----------
@@ -126,25 +133,28 @@ def test_get_plan_returns_only_own_tenant_plans():
     assert store.get_plan(plan.remediation_id, tenant_id="tenant-b") is None
 
 
-def test_api_returns_404_for_another_tenants_plan():
+def test_api_returns_404_for_another_tenants_plan(test_session):
     plan = RemediationAgent().generate_remediation_plan(_gap("IMP-TENANT-2"))
     store.save_plan(plan, tenant_id="tenant-a")
 
     client = _client()
+    headers_a = _auth_headers(test_session, "tenant-a", ("remediation:read", "remediation:write"))
+    headers_b = _auth_headers(test_session, "tenant-b", ("remediation:read", "remediation:write"))
     url = f"/v1/compliance/remediate/{plan.remediation_id}"
     approve = {"reviewer_name": "Ravi", "reviewer_role": "GENERAL_COUNSEL", "decision": "APPROVED", "comments": "ok"}
 
-    assert client.get(url, headers={"X-Tenant-ID": "tenant-a"}).status_code == 200
-    assert client.get(url, headers={"X-Tenant-ID": "tenant-b"}).status_code == 404
-    assert client.get(f"{url}/dossier", headers={"X-Tenant-ID": "tenant-b"}).status_code == 404
-    assert client.post(f"{url}/approve", json=approve, headers={"X-Tenant-ID": "tenant-b"}).status_code == 404
+    assert client.get(url, headers=headers_a).status_code == 200
+    assert client.get(url, headers=headers_b).status_code == 404
+    assert client.get(f"{url}/dossier", headers=headers_b).status_code == 404
+    assert client.post(f"{url}/approve", json=approve, headers=headers_b).status_code == 404
 
 
 # ---------- item 4: review rules surface as HTTP errors ----------
-def test_api_rejects_invalid_decision_and_double_sign():
+def test_api_rejects_invalid_decision_and_double_sign(test_session):
     plan = RemediationAgent().generate_remediation_plan(_gap("IMP-RULES-1"))
     store.save_plan(plan, tenant_id="tenant-a")
-    client, headers = _client(), {"X-Tenant-ID": "tenant-a"}
+    client = _client()
+    headers = _auth_headers(test_session, "tenant-a", ("remediation:read", "remediation:write"))
     url = f"/v1/compliance/remediate/{plan.remediation_id}/approve"
     body = {"reviewer_name": "Ravi", "reviewer_role": "GENERAL_COUNSEL", "comments": "ok"}
 
@@ -171,14 +181,19 @@ def test_pipeline_trigger_validates_document_and_version(test_session, monkeypat
     monkeypatch.setattr(main_app, "SessionLocal", test_session)
     monkeypatch.setattr(main_app.celery_app, "send_task",
                         lambda name, args: queued.append(args) or type("Task", (), {"id": "t-1"})())
+    headers = _auth_headers(test_session, "tenant-pipe", ("pipeline:read", "pipeline:write"))
     client = TestClient(main_app.app)  # not used as a context manager: lifespan (init_db) does not run
 
-    def trigger(document_id, version_id):
-        return client.post(f"/pipeline/trigger?document_id={document_id}&version_id={version_id}").status_code
+    def trigger(document_id, version_id, use_auth=True):
+        return client.post(
+            f"/pipeline/trigger?document_id={document_id}&version_id={version_id}",
+            headers=headers if use_auth else {},
+        ).status_code
 
+    assert trigger(doc_a.id, ver_a.id, use_auth=False) == 401
     assert trigger(999999, ver_a.id) == 404          # unknown document
     assert trigger(doc_a.id, 999999) == 404          # unknown version
     assert trigger(doc_a.id, ver_b.id) == 422        # version of another document
     assert queued == []
     assert trigger(doc_a.id, ver_a.id) == 202
-    assert queued == [[doc_a.id, ver_a.id, "default"]]
+    assert queued == [[doc_a.id, ver_a.id, "tenant-pipe"]]

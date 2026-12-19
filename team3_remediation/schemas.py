@@ -4,12 +4,30 @@ Defines the inputs from Team 2 (Impact Agent), outputs of Remediation Agent,
 and governance models for the Human Review Agent.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from app.compliance_rules import NBFCLayer, normalize_layer
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _strip_non_blank(value: str, info: ValidationInfo) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"{info.field_name} must not be empty or whitespace-only")
+    return cleaned
+
+
+def _strip_optional(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
 
 
 class RiskSeverity(str, Enum):
@@ -26,6 +44,7 @@ class ReviewStatus(str, Enum):
     CHANGES_REQUESTED = "CHANGES_REQUESTED"
     REJECTED = "REJECTED"
     DISPATCHED = "DISPATCHED"
+    CLOSED = "CLOSED"
     BLOCKED_LOW_CONFIDENCE = "BLOCKED_LOW_CONFIDENCE"
 
 
@@ -35,6 +54,21 @@ class SystemTarget(str, Enum):
     LINEAR = "LINEAR"
     INTERNAL_CONTROL_REGISTER = "INTERNAL_CONTROL_REGISTER"
     CONTRACT_MANAGEMENT = "CONTRACT_MANAGEMENT"
+
+
+class ActionStatus(str, Enum):
+    OPEN = "OPEN"
+    IN_PROGRESS = "IN_PROGRESS"
+    RESOLVED = "RESOLVED"
+    VERIFIED = "VERIFIED"
+    WAIVED = "WAIVED"
+
+
+class EvidenceVerificationVerdict(str, Enum):
+    PENDING = "PENDING"
+    VERIFIED = "VERIFIED"
+    FAILED = "FAILED"
+    NEEDS_HUMAN = "NEEDS_HUMAN"
 
 
 # ==============================================================================
@@ -125,13 +159,14 @@ class VendorQuestionnaireItem(BaseModel):
 
 class ReviewDecision(BaseModel):
     """Task T29: Log of every human review decision (who, when, what) with timestamp and hash."""
-    decision_id: str = Field(..., description="Unique decision ID e.g. DEC-0001")
+    decision_id: str = Field(..., description="Globally unique decision ID")
     remediation_id: str = Field(..., description="Associated remediation plan ID")
+    revision: int = Field(default=1, ge=1, description="Plan revision this decision applies to")
     reviewer_name: str = Field(..., description="Name of the executive (Who)")
     reviewer_role: str = Field(..., description="Role: CRO, CISO, GC, etc.")
     decision: ReviewStatus = Field(..., description="Decision: APPROVED, CHANGES_REQUESTED, REJECTED (What)")
     comments: str = Field(..., description="Reviewer rationale and feedback")
-    timestamp: datetime = Field(default_factory=datetime.utcnow, description="Exact timestamp (When)")
+    timestamp: datetime = Field(default_factory=_utcnow, description="Exact UTC timestamp (When)")
     signature_hash: Optional[str] = Field(None, description="SHA-256 digital signature of this specific decision")
 
 
@@ -143,7 +178,8 @@ class RemediationPlan(BaseModel):
     """The master deliverable produced by the Remediation Agent."""
     remediation_id: str = Field(..., description="Unique remediation plan identifier")
     impact_id: str = Field(..., description="Linked impact assessment ID")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    revision: int = Field(default=1, ge=1, description="Plan revision number, incremented on CHANGES_REQUESTED")
+    created_at: datetime = Field(default_factory=_utcnow)
     summary: str = Field(..., description="Executive summary of remediation scope")
     policy_redlines: List[PolicyRedline] = Field(default_factory=list)
     control_specifications: List[ControlSpecification] = Field(default_factory=list)
@@ -157,3 +193,117 @@ class RemediationPlan(BaseModel):
     assigned_reviewers: List[str] = Field(default_factory=list, description="Roles that must sign off (e.g. CRO, CISO, GC)")
     review_decisions: List[ReviewDecision] = Field(default_factory=list, description="Task T29: Complete audit log of who, when, what")
     audit_hash: Optional[str] = Field(None, description="SHA-256 hash of entire plan for Evidence Vault")
+    closure_verified: bool = Field(default=False, description="True only after verified remediation closure")
+    closed_at: Optional[datetime] = Field(None, description="UTC timestamp when verified closure completed")
+    closure_pack_id: Optional[str] = Field(None, description="Final AuditEvidencePack ID created at closure")
+    closure_evidence_pack_ref: Optional[str] = Field(None, description="Final AuditEvidencePack reference URI")
+
+
+# ==============================================================================
+# PHASE 3: REMEDIATION ACTIONS & RESOLUTION EVIDENCE
+# ==============================================================================
+
+class RemediationAction(BaseModel):
+    """Trackable remediation action item generated from an approved plan."""
+    action_id: str = Field(..., min_length=1, description="Unique action ID")
+    remediation_id: str = Field(..., min_length=1, description="Parent remediation plan ID")
+    tenant_id: str = Field(default="default", min_length=1, description="Tenant scope identifier")
+    artifact_type: str = Field(..., min_length=1, description="ticket, control, policy_redline, test_case, vendor_item")
+    artifact_key: str = Field(..., min_length=1, description="Stable artifact key within the plan")
+    title: str = Field(..., min_length=1, description="Actionable summary")
+    owner_role: Optional[str] = Field(None, description="Responsible role")
+    status: ActionStatus = Field(default=ActionStatus.OPEN)
+    external_ref: Optional[str] = Field(None, description="External ticket or system reference")
+    due_date: Optional[date] = Field(None, description="Target completion date")
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+    @field_validator("action_id", "remediation_id", "tenant_id", "artifact_type", "artifact_key", "title")
+    @classmethod
+    def _validate_required_strings(cls, value: str, info: ValidationInfo) -> str:
+        return _strip_non_blank(value, info)
+
+    @field_validator("owner_role", "external_ref")
+    @classmethod
+    def _validate_optional_strings(cls, value: Optional[str]) -> Optional[str]:
+        return _strip_optional(value)
+
+
+class ResolutionEvidenceInput(BaseModel):
+    """Payload to submit resolution proof for a remediation action."""
+    action_id: str = Field(..., min_length=1)
+    evidence_type: str = Field(..., min_length=1)
+    description: str = Field(..., min_length=1)
+    artifact_ref: str = Field(..., min_length=1)
+    artifact_sha256: str = Field(..., min_length=64, max_length=64, pattern=r"^[0-9a-fA-F]{64}$")
+    submitted_by: str = Field(..., min_length=1)
+    submitted_at: datetime = Field(default_factory=_utcnow)
+
+    @field_validator("action_id", "evidence_type", "description", "artifact_ref", "submitted_by")
+    @classmethod
+    def _validate_required_strings(cls, value: str, info: ValidationInfo) -> str:
+        return _strip_non_blank(value, info)
+
+    @field_validator("artifact_sha256")
+    @classmethod
+    def _normalize_sha256(cls, value: str) -> str:
+        return value.lower()
+
+
+class RemediationResolutionEvidence(BaseModel):
+    """Persisted resolution evidence linked to an action and optional Audit Vault entry."""
+    evidence_id: str = Field(..., min_length=1, description="Unique evidence ID")
+    remediation_id: str = Field(..., min_length=1, description="Parent remediation plan ID")
+    action_id: str = Field(..., min_length=1, description="Linked remediation action ID")
+    tenant_id: str = Field(default="default", min_length=1, description="Tenant scope identifier")
+    evidence_type: str = Field(..., min_length=1, description="Category of resolution proof")
+    description: str = Field(..., min_length=1, description="Human/system summary of proof")
+    artifact_ref: str = Field(..., min_length=1, description="Reference to stored resolution artifact")
+    artifact_sha256: str = Field(..., min_length=64, max_length=64, pattern=r"^[0-9a-fA-F]{64}$")
+    submitted_by: str = Field(..., min_length=1, description="Submitter identity")
+    submitted_at: datetime = Field(default_factory=_utcnow)
+    verification_verdict: EvidenceVerificationVerdict = Field(default=EvidenceVerificationVerdict.PENDING)
+    verification_issues: List[str] = Field(default_factory=list)
+    vault_entry_id: Optional[str] = Field(None, description="Linked AuditEvidenceEntry.entry_id")
+
+    @field_validator(
+        "evidence_id",
+        "remediation_id",
+        "action_id",
+        "tenant_id",
+        "evidence_type",
+        "description",
+        "artifact_ref",
+        "submitted_by",
+    )
+    @classmethod
+    def _validate_required_strings(cls, value: str, info: ValidationInfo) -> str:
+        return _strip_non_blank(value, info)
+
+    @field_validator("vault_entry_id")
+    @classmethod
+    def _validate_optional_vault_entry(cls, value: Optional[str]) -> Optional[str]:
+        return _strip_optional(value)
+
+    @field_validator("artifact_sha256")
+    @classmethod
+    def _normalize_sha256(cls, value: str) -> str:
+        return value.lower()
+
+
+class RemediationClosureResult(BaseModel):
+    """Verified closure summary backed by an Audit Evidence Pack."""
+    remediation_id: str = Field(..., min_length=1)
+    tenant_id: str = Field(..., min_length=1)
+    review_status: ReviewStatus
+    closure_verified: bool
+    implementation_status: str
+    verified_action_ids: List[str] = Field(default_factory=list)
+    waived_action_ids: List[str] = Field(default_factory=list)
+    evidence_ids: List[str] = Field(default_factory=list)
+    artifact_refs: List[str] = Field(default_factory=list)
+    closure_event_id: str = Field(..., min_length=1)
+    pack_id: str = Field(..., min_length=1)
+    evidence_pack_ref: str = Field(..., min_length=1)
+    manifest_hash: str = Field(..., min_length=64, max_length=64)
+    closed_at: datetime = Field(default_factory=_utcnow)
