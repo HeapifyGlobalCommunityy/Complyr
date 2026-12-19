@@ -2,11 +2,13 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import desc, func, select
 
 from app.auth_middleware import api_docs_enabled, authenticate_scoped_request
 from app.celery_app import celery_app
+from app.config import settings
 from app.db import SessionLocal, init_db
 from app.models import Document, DocumentVersion, IngestionFailure, PipelineRunRecord, TextChunk
 from app.semantic_diff.router import router as semantic_diff_router
@@ -20,11 +22,52 @@ from verifier_agent.verifier.ports import (
     PostgresVerificationStore,
 )
 from verifier_agent.verifier.router import router as verifier_router
+from regulatory.app_ingestion_adapter import AppIngestionAdapter
+from regulatory.corpus_adapter import AppCorpusRepo
+from regulatory.job_manager import InMemoryJobManager
+from regulatory.repositories import (
+    InMemoryAssessmentRepo,
+    InMemoryAuditRepo,
+    InMemoryJobRepo,
+    InMemoryProfileRepo,
+    InMemoryRegulationRepo,
+)
+from regulatory.router import router as regulatory_router
+from compliance.assessment_generator import LocalRuleAssessmentGenerator
+from compliance.router import router as compliance_router
+from compliance.service import ComplianceService
 
 
 @asynccontextmanager
 async def lifespan(fastapi_app: FastAPI):
     init_db()
+    regulations = InMemoryRegulationRepo()
+    audits = InMemoryAuditRepo()
+    fastapi_app.state.regulation_repo = regulations
+    fastapi_app.state.ingestion_jobs = InMemoryJobRepo()
+    fastapi_app.state.audit_repo = audits
+    fastapi_app.state.ingestion_service = AppIngestionAdapter(regulations)
+    fastapi_app.state.job_manager = InMemoryJobManager()
+    fastapi_app.state.assessment_repo = InMemoryAssessmentRepo()
+    profiles = InMemoryProfileRepo()
+    fastapi_app.state.profile_repo = profiles
+
+    def verifier_factory(tenant_id: str):
+        return VerifierAgent(
+            corpus=AppCorpusRepo(tenant_id, regulations),
+            graph=PostgresTenantGraphRepo(),
+            llm=NemotronLLMClient(),
+            store=PostgresVerificationStore(),
+        )
+
+    fastapi_app.state.compliance_service = ComplianceService(
+        generator=LocalRuleAssessmentGenerator(regulations),
+        verifier_factory=verifier_factory,
+        assessments=fastapi_app.state.assessment_repo,
+        audits=audits,
+        profiles=profiles,
+        claims_enabled=bool(settings.nvidia_api_key and settings.nvidia_api_key != "your_nvidia_api_key_here"),
+    )
     fastapi_app.state.verifier = VerifierAgent(
         corpus=PostgresCorpusRepo(),
         graph=PostgresTenantGraphRepo(),
@@ -50,14 +93,58 @@ app = FastAPI(
 
 @app.middleware("http")
 async def api_key_authentication(request: Request, call_next):
-    # Tenant identity and scopes come only from a valid stored API key.
+    import uuid
+
+    request.state.request_id = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex[:12]}"
+    # The auth middleware supplies tenant identity and scopes from the API key.
     return await authenticate_scoped_request(request, call_next)
+
+
+def _error_code(status_code: int) -> str:
+    return {400: "BAD_REQUEST", 404: "NOT_FOUND", 409: "CONFLICT",
+            422: "VALIDATION_ERROR"}.get(status_code, "INTERNAL_ERROR")
+
+
+@app.exception_handler(HTTPException)
+async def api_http_error(request: Request, exc: HTTPException):
+    if exc.status_code >= 500:
+        message = "Internal server error"
+    elif exc.status_code == 404:
+        message = "Resource not found"
+    else:
+        message = exc.detail if isinstance(exc.detail, str) else "Request could not be completed"
+    return JSONResponse(status_code=exc.status_code, headers=exc.headers, content={
+        "error": {"code": _error_code(exc.status_code), "message": message,
+                  "request_id": getattr(request.state, "request_id", "req_unknown")}
+    })
+
+
+@app.exception_handler(RequestValidationError)
+async def api_validation_error(request: Request, exc: RequestValidationError):
+    return JSONResponse(status_code=422, content={
+        "error": {"code": "VALIDATION_ERROR", "message": "Request validation failed",
+                  "request_id": getattr(request.state, "request_id", "req_unknown")}
+    })
+
+
+@app.exception_handler(Exception)
+async def api_unexpected_error(request: Request, exc: Exception):
+    import logging
+
+    logging.getLogger(__name__).exception("Unhandled API error request_id=%s",
+                                          getattr(request.state, "request_id", "req_unknown"))
+    return JSONResponse(status_code=500, content={
+        "error": {"code": "INTERNAL_ERROR", "message": "Internal server error",
+                  "request_id": getattr(request.state, "request_id", "req_unknown")}
+    })
 
 
 app.include_router(semantic_diff_router)
 app.include_router(orchestration_router)
 app.include_router(verifier_router)
 app.include_router(remediation_router)
+app.include_router(regulatory_router)
+app.include_router(compliance_router)
 
 
 @app.get("/health")

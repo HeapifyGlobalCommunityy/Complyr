@@ -35,10 +35,17 @@ def required_scope_for_request(path: str, method: str) -> str | None:
     elif path == "/v1" or path.startswith("/v1/"):
         if path == "/v1/orchestration" or path.startswith("/v1/orchestration/"):
             domain = "orchestration"
+        elif path == "/v1/regulations" or path.startswith("/v1/regulations/"):
+            domain = "ingestion"
+        elif path == "/v1/jobs" or path.startswith("/v1/jobs/"):
+            # Generic job status covers ingestion and on-demand assessment jobs.
+            domain = "pipeline"
         elif path == "/v1/verify" or path.startswith("/v1/verify/") or path.startswith("/v1/verifications/"):
             domain = "verification"
         elif path == "/v1/compliance/remediate" or path.startswith("/v1/compliance/remediate/"):
             domain = "remediation"
+        elif path == "/v1/compliance" or path.startswith("/v1/compliance/"):
+            domain = "applicability"
         else:
             return None
     else:

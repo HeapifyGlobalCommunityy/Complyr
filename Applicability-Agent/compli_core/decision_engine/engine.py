@@ -291,7 +291,30 @@ class ApplicabilityDecisionEngine:
                 else:
                     satisfied.append(f"{scope_label}: Entity offers applicable product lines: {list(common)}")
 
-        # 7. Customer Types
+        # 7. Journey and data dimensions are supplied by the API check request.
+        rel_journeys = criteria.get("relevant_journeys")
+        if rel_journeys:
+            journeys = company.get("journeys", [])
+            if not journeys:
+                missing_fields.append("Customer journeys (journeys)")
+            elif not set(rel_journeys).intersection(journeys):
+                not_satisfied.append(f"{scope_label}: Entity journey does not match {rel_journeys}")
+                return (False, missing_fields, satisfied, not_satisfied)
+            else:
+                satisfied.append(f"{scope_label}: Entity journey matches the covered journey")
+
+        rel_data = criteria.get("relevant_data_elements")
+        if rel_data:
+            data_elements = company.get("data_elements", [])
+            if not data_elements:
+                missing_fields.append("Processed data elements (data_elements)")
+            elif not set(rel_data).intersection(data_elements):
+                not_satisfied.append(f"{scope_label}: Entity data elements do not match {rel_data}")
+                return (False, missing_fields, satisfied, not_satisfied)
+            else:
+                satisfied.append(f"{scope_label}: Entity uses data covered by the obligation")
+
+        # 8. Customer Types
         cust_types = criteria.get("customer_types")
         if cust_types:
             c_types = company.get("customer_types", [])
@@ -305,7 +328,7 @@ class ApplicabilityDecisionEngine:
                 else:
                     satisfied.append(f"{scope_label}: Entity serves relevant borrower segments: {list(common)}")
 
-        # 8. Geographies
+        # 9. Geographies
         geos = criteria.get("geographies")
         if geos:
             c_geos = company.get("geographies", [])
