@@ -15,6 +15,19 @@ from .graphs import build_assessment_graph, build_regulatory_graph
 from .store import WorkflowStore
 
 
+ROLE_ALIASES = {
+    "CRO": "CHIEF_RISK_OFFICER",
+    "GC": "GENERAL_COUNSEL",
+    "CM": "COMPLIANCE_MANAGER",
+    "COMPLIANCE": "HEAD_OF_COMPLIANCE",
+}
+
+
+def _normalize_role(role: str) -> str:
+    cleaned = role.strip().upper().replace(" ", "_")
+    return ROLE_ALIASES.get(cleaned, cleaned)
+
+
 class OrchestrationService:
     def __init__(self, data_dir: str | Path = "data/orchestration"):
         root = Path(data_dir); root.mkdir(parents=True, exist_ok=True)
@@ -100,8 +113,23 @@ class OrchestrationService:
         approval = ApprovalDecision(**decision)
         if not approval.authenticated:
             raise PermissionError("authenticated authorization is required")
+        if approval.decision == "CHANGES_REQUESTED" and not approval.comments.strip():
+            raise ValueError("comments are required when requesting changes")
         run = self.store.get_run(workflow_id, tenant_id)
-        if not run: raise KeyError("workflow not found in tenant scope")
+        if not run:
+            raise KeyError("workflow not found in tenant scope")
+        if run["status"] != "PAUSED":
+            raise ValueError(f"workflow '{workflow_id}' is not paused for review (status: {run['status']})")
+
+        interrupts = (run.get("result") or {}).get("__interrupt__") or []
+        payload = interrupts[0].get("value", {}) if interrupts and isinstance(interrupts[0], dict) else {}
+        if payload.get("kind") == "REMEDIATION_PLAN_APPROVAL":
+            assigned = (payload.get("remediation") or {}).get("assigned_reviewers") or []
+            if assigned and _normalize_role(approval.reviewer_role) not in {_normalize_role(r) for r in assigned}:
+                raise PermissionError(
+                    f"reviewer role '{approval.reviewer_role}' is not authorized; expected one of {assigned}"
+                )
+
         self.store.save_approval(workflow_id, approval.model_dump(mode="json"))
         graph = self.assessment_graph if run["graph"] == "assessment" else self.regulatory_graph
         return self._invoke_and_persist(graph, workflow_id, run["tenant_id"], Command(resume=approval.model_dump(mode="json")))
@@ -135,9 +163,21 @@ class OrchestrationService:
             self._persist(workflow_id, tenant_id, failure_result)
             raise
 
+    def pending_reviews(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        return self.store.list_pending_reviews(tenant_id)
+
     def _persist(self, workflow_id: str, tenant_id: str | None, result: dict[str, Any]):
         status = "PAUSED" if "__interrupt__" in result else result.get("status", "UNKNOWN")
-        self.store.update_run(workflow_id, status, result)
+        to_store = result
+        if "__interrupt__" in result:
+            to_store = {
+                **result,
+                "__interrupt__": [
+                    item if isinstance(item, dict) else {"value": getattr(item, "value", item), "id": getattr(item, "id", None)}
+                    for item in (result.get("__interrupt__") or [])
+                ],
+            }
+        self.store.update_run(workflow_id, status, to_store)
         for event in result.get("audit", []):
             self.store.append_event(workflow_id, tenant_id, event["event"], event)
 

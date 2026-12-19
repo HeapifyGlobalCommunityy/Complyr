@@ -114,6 +114,11 @@ def list_runs(
     return {"runs": runs, "count": len(runs)}
 
 
+@router.get("/reviews/pending")
+def pending_reviews(tenant: str | None = Depends(actor)):
+    return {"reviews": service.pending_reviews(tenant)}
+
+
 @router.get("/runs/{workflow_id}")
 def status(workflow_id: str, tenant: str | None = Depends(actor)):
     value = service.status(workflow_id, tenant)
@@ -139,5 +144,7 @@ def retry(workflow_id: str, tenant: str | None = Depends(actor)):
 def resume(workflow_id: str, body: ResumeRequest, tenant: str | None = Depends(actor)):
     try:
         return service.resume(workflow_id, {**body.model_dump(), "authenticated": True}, tenant)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     except Exception as exc:
         _raise_http(exc)
