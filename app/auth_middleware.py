@@ -17,7 +17,7 @@ def api_docs_enabled() -> bool:
 
 
 async def authenticate_scoped_request(request: Request, call_next):
-    public_paths = {"/health"}
+    public_paths = {"/health", "/console"}
     if api_docs_enabled():
         public_paths.update({"/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"})
     if request.url.path in public_paths or request.method == "OPTIONS":
@@ -25,6 +25,7 @@ async def authenticate_scoped_request(request: Request, call_next):
 
     authorization = request.headers.get("Authorization", "")
     scheme, _, raw_key = authorization.partition(" ")
+    raw_key = raw_key.strip()
     if scheme.lower() != "bearer" or not raw_key:
         return JSONResponse(
             {"detail": "A valid Complyr API key is required"},

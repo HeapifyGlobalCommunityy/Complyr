@@ -25,31 +25,38 @@ from verifier_agent.verifier.router import router as verifier_router
 from regulatory.app_ingestion_adapter import AppIngestionAdapter
 from regulatory.corpus_adapter import AppCorpusRepo
 from regulatory.job_manager import InMemoryJobManager
-from regulatory.repositories import (
-    InMemoryAssessmentRepo,
-    InMemoryAuditRepo,
-    InMemoryJobRepo,
-    InMemoryProfileRepo,
-    InMemoryRegulationRepo,
+from regulatory.pg_repositories import (
+    PostgresAssessmentRepo,
+    PostgresAuditRepo,
+    PostgresJobRepo,
+    PostgresProfileRepo,
+    PostgresRegulationRepo,
 )
 from regulatory.router import router as regulatory_router
 from compliance.assessment_generator import LocalRuleAssessmentGenerator
 from compliance.router import router as compliance_router
 from compliance.service import ComplianceService
+from app.exports.router import router as exports_router
+from app.kyc.router import router as kyc_router
+from app.vendor.router import router as vendor_router
+from app.console.router import router as console_router
+from app.obligation_graph.router import fabric_router, graph_router
+from app.prag.router import router as prag_router
+from app.security import security_headers_middleware
 
 
 @asynccontextmanager
 async def lifespan(fastapi_app: FastAPI):
     init_db()
-    regulations = InMemoryRegulationRepo()
-    audits = InMemoryAuditRepo()
+    regulations = PostgresRegulationRepo()
+    audits = PostgresAuditRepo()
     fastapi_app.state.regulation_repo = regulations
-    fastapi_app.state.ingestion_jobs = InMemoryJobRepo()
+    fastapi_app.state.ingestion_jobs = PostgresJobRepo()
     fastapi_app.state.audit_repo = audits
     fastapi_app.state.ingestion_service = AppIngestionAdapter(regulations)
     fastapi_app.state.job_manager = InMemoryJobManager()
-    fastapi_app.state.assessment_repo = InMemoryAssessmentRepo()
-    profiles = InMemoryProfileRepo()
+    fastapi_app.state.assessment_repo = PostgresAssessmentRepo()
+    profiles = PostgresProfileRepo()
     fastapi_app.state.profile_repo = profiles
 
     def verifier_factory(tenant_id: str):
@@ -89,6 +96,11 @@ app = FastAPI(
     ),
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    return await security_headers_middleware(request, call_next)
 
 
 @app.middleware("http")
@@ -145,11 +157,28 @@ app.include_router(verifier_router)
 app.include_router(remediation_router)
 app.include_router(regulatory_router)
 app.include_router(compliance_router)
+app.include_router(graph_router)
+app.include_router(fabric_router)
+app.include_router(prag_router)
+app.include_router(exports_router)
+app.include_router(kyc_router)
+app.include_router(vendor_router)
+app.include_router(console_router)
 
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/v1/regulations/sources", tags=["Regulations"])
+def list_regulatory_sources(include_disabled: bool = Query(default=True)):
+    """Return the registered regulatory source catalog (RBI, PMLA/FIU-IND, DPDP, FATF, MCA, SEBI)."""
+    from dataclasses import asdict
+    from app.sources import REGULATORY_SOURCES
+
+    items = REGULATORY_SOURCES if include_disabled else [s for s in REGULATORY_SOURCES if s.enabled]
+    return {"sources": [asdict(s) for s in items]}
 
 
 @app.get("/internal/auth/me", include_in_schema=False)
@@ -275,7 +304,7 @@ def quality_review(limit: int = Query(default=50, ge=1, le=200)):
 
 
 @app.get("/search")
-def search_documents(q: str = Query(min_length=2), limit: int = Query(default=10, ge=1, le=50)):
+def search_documents(q: str = Query(min_length=2, max_length=256), limit: int = Query(default=10, ge=1, le=50)):
     with SessionLocal() as session:
         query = func.plainto_tsquery("english", q)
         rank = func.ts_rank(TextChunk.search_vector, query)

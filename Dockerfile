@@ -1,19 +1,37 @@
-FROM python:3.12-slim
+FROM python:3.12-slim-bookworm
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        tesseract-ocr \
+        tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 complyr \
+    && useradd --system --uid 10001 --gid complyr --no-create-home complyr
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY alembic.ini .
-COPY alembic ./alembic
-COPY app ./app
-COPY Applicability-Agent/compli_core ./compli_core
-COPY compliance ./compliance
-COPY regulatory ./regulatory
-COPY orchestration ./orchestration
-COPY verifier_agent ./verifier_agent
-COPY team3_remediation ./team3_remediation
+
+COPY --chown=complyr:complyr alembic.ini .
+COPY --chown=complyr:complyr alembic ./alembic
+COPY --chown=complyr:complyr app ./app
+COPY --chown=complyr:complyr Applicability-Agent/compli_core ./compli_core
+COPY --chown=complyr:complyr compliance ./compliance
+COPY --chown=complyr:complyr regulatory ./regulatory
+COPY --chown=complyr:complyr orchestration ./orchestration
+COPY --chown=complyr:complyr verifier_agent ./verifier_agent
+COPY --chown=complyr:complyr team3_remediation ./team3_remediation
+
+RUN mkdir -p /data/regulatory-documents && chown -R complyr:complyr /data
+USER 10001:10001
+
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]

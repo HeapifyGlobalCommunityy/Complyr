@@ -6,7 +6,9 @@ from sqlalchemy import engine_from_config, pool
 from app.config import settings
 from app.db import Base
 from app import models  # noqa: F401
+from app.obligation_graph import models as obligation_graph_models  # noqa: F401
 from app.semantic_diff import models as semantic_diff_models  # noqa: F401
+from regulatory import orm_models as regulatory_orm_models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

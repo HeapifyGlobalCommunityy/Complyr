@@ -12,6 +12,11 @@ SCOPE_CATALOG = frozenset({
     "remediation:read", "remediation:write",
     "orchestration:read", "orchestration:write",
     "applicability:read", "applicability:write",
+    "graph:read", "graph:write",
+    "prag:read", "prag:write",
+    "exports:read", "exports:write",
+    "kyc:read", "kyc:write",
+    "vendor:read", "vendor:write",
 })
 
 DEFAULT_READ_SCOPES = tuple(sorted(scope for scope in SCOPE_CATALOG if scope.endswith(":read")))
@@ -46,6 +51,16 @@ def required_scope_for_request(path: str, method: str) -> str | None:
             domain = "remediation"
         elif path == "/v1/compliance" or path.startswith("/v1/compliance/"):
             domain = "applicability"
+        elif path in {"/v1/graph", "/v1/fabric"} or path.startswith("/v1/graph/") or path.startswith("/v1/fabric/"):
+            domain = "graph"
+        elif path == "/v1/prag" or path.startswith("/v1/prag/"):
+            domain = "prag"
+        elif path == "/v1/exports" or path.startswith("/v1/exports/"):
+            domain = "exports"
+        elif path == "/v1/kyc" or path.startswith("/v1/kyc/"):
+            domain = "kyc"
+        elif path == "/v1/vendors" or path.startswith("/v1/vendors/"):
+            domain = "vendor"
         else:
             return None
     else:

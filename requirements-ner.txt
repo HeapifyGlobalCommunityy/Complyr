@@ -1,0 +1,6 @@
+# Optional NER dependencies for free-text PII redaction (Phase 2 / Feature #6).
+# Install in workers where PRAG_NER_ENABLED=true:
+#   pip install -r requirements-ner.txt
+#   python -m spacy download en_core_web_sm
+presidio-analyzer>=2.2.354
+spacy>=3.7.0
