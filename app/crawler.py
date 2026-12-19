@@ -1,7 +1,10 @@
 import hashlib
 import logging
 import time
-import xml.etree.ElementTree as ET
+try:
+    from defusedxml import ElementTree as ET
+except ImportError:  # pragma: no cover - fallback warns when defusedxml isn't installed
+    import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date
 from urllib.parse import urljoin, urlparse
@@ -16,6 +19,7 @@ from app.config import RBI_SOURCES, settings
 from app.db import SessionLocal, init_db
 from app.extract import extract_pdf, make_chunks
 from app.models import Document, DocumentVersion, TextChunk
+from app.security import MAX_PDF_BYTES, safe_fetch, validate_rbi_url
 from app.storage import put_pdf
 
 logger = logging.getLogger(__name__)
@@ -35,8 +39,11 @@ class RBIHumanVerificationRequired(RuntimeError):
 
 
 def allowed_rbi_url(url: str) -> bool:
-    host = (urlparse(url).hostname or "").lower()
-    return host == "rbi.org.in" or host.endswith(".rbi.org.in")
+    try:
+        validate_rbi_url(url, resolve_dns=False)
+        return True
+    except ValueError:
+        return False
 
 
 def parse_date(value: str | None):
@@ -48,10 +55,9 @@ def parse_date(value: str | None):
         return None
 
 
-def fetch(client: httpx.Client, url: str):
-    response = client.get(url)
-    response.raise_for_status()
-    return response
+def fetch(client: httpx.Client, url: str) -> httpx.Response:
+    body, headers = safe_fetch(client, url, max_bytes=MAX_PDF_BYTES)
+    return httpx.Response(status_code=200, headers=headers, content=body, request=httpx.Request("GET", url))
 
 
 def pdf_links(client: httpx.Client, url: str, title: str, source_name: str, listing_url: str, published=None):
@@ -201,6 +207,17 @@ def process_pdf_content(candidate: Candidate, content: bytes, content_type="appl
                 .values(search_vector=func.to_tsvector("english", row.content))
             )
         session.commit()
+        doc_id, ver_id = doc.id, version.id
+    if settings.auto_pipeline_enabled:
+        try:
+            from app.celery_app import celery_app
+
+            celery_app.send_task(
+                "app.tasks.run_compliance_pipeline_task",
+                args=[doc_id, ver_id],
+            )
+        except Exception as exc:
+            logger.warning("Could not enqueue compliance pipeline for doc=%s ver=%s: %s", doc_id, ver_id, exc)
     return "ingested"
 
 
@@ -209,7 +226,7 @@ def crawl_rbi():
     results = {"ingested": 0, "unchanged": 0, "failed": 0, "discovered": 0}
     timeout = httpx.Timeout(45, connect=15)
     headers = {"User-Agent": settings.user_agent}
-    with httpx.Client(timeout=timeout, headers=headers, follow_redirects=True) as client:
+    with httpx.Client(timeout=timeout, headers=headers, follow_redirects=False) as client:
         candidates = {}
         for source_name, url, source_type in RBI_SOURCES:
             remaining = settings.max_documents_per_run - len(candidates)

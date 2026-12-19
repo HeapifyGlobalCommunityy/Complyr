@@ -1,36 +1,200 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy import desc, func, select
 
+from app.auth_middleware import api_docs_enabled, authenticate_scoped_request
 from app.celery_app import celery_app
+from app.config import settings
 from app.db import SessionLocal, init_db
-from app.models import Document, DocumentVersion, IngestionFailure, TextChunk
+from app.models import Document, DocumentVersion, IngestionFailure, PipelineRunRecord, TextChunk
 from app.semantic_diff.router import router as semantic_diff_router
 from orchestration.api import router as orchestration_router
+from team3_remediation.api import router as remediation_router
+from verifier_agent.verifier.agent import VerifierAgent
+from verifier_agent.verifier.ports import (
+    NemotronLLMClient,
+    PostgresCorpusRepo,
+    PostgresTenantGraphRepo,
+    PostgresVerificationStore,
+)
+from verifier_agent.verifier.router import router as verifier_router
+from regulatory.app_ingestion_adapter import AppIngestionAdapter
+from regulatory.corpus_adapter import AppCorpusRepo
+from regulatory.job_manager import InMemoryJobManager
+from regulatory.pg_repositories import (
+    PostgresAssessmentRepo,
+    PostgresAuditRepo,
+    PostgresJobRepo,
+    PostgresProfileRepo,
+    PostgresRegulationRepo,
+)
+from regulatory.router import router as regulatory_router
+from compliance.assessment_generator import LocalRuleAssessmentGenerator
+from compliance.router import router as compliance_router
+from compliance.service import ComplianceService
+from app.exports.router import router as exports_router
+from app.kyc.router import router as kyc_router
+from app.vendor.router import router as vendor_router
+from app.console.router import router as console_router
+from app.obligation_graph.router import fabric_router, graph_router
+from app.prag.router import router as prag_router
+from app.security import security_headers_middleware
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(fastapi_app: FastAPI):
     init_db()
+    regulations = PostgresRegulationRepo()
+    audits = PostgresAuditRepo()
+    fastapi_app.state.regulation_repo = regulations
+    fastapi_app.state.ingestion_jobs = PostgresJobRepo()
+    fastapi_app.state.audit_repo = audits
+    fastapi_app.state.ingestion_service = AppIngestionAdapter(regulations)
+    fastapi_app.state.job_manager = InMemoryJobManager()
+    fastapi_app.state.assessment_repo = PostgresAssessmentRepo()
+    profiles = PostgresProfileRepo()
+    fastapi_app.state.profile_repo = profiles
+
+    def verifier_factory(tenant_id: str):
+        return VerifierAgent(
+            corpus=AppCorpusRepo(tenant_id, regulations),
+            graph=PostgresTenantGraphRepo(),
+            llm=NemotronLLMClient(),
+            store=PostgresVerificationStore(),
+        )
+
+    fastapi_app.state.compliance_service = ComplianceService(
+        generator=LocalRuleAssessmentGenerator(regulations),
+        verifier_factory=verifier_factory,
+        assessments=fastapi_app.state.assessment_repo,
+        audits=audits,
+        profiles=profiles,
+        claims_enabled=bool(settings.nvidia_api_key and settings.nvidia_api_key != "your_nvidia_api_key_here"),
+    )
+    fastapi_app.state.verifier = VerifierAgent(
+        corpus=PostgresCorpusRepo(),
+        graph=PostgresTenantGraphRepo(),
+        llm=NemotronLLMClient(),
+        store=PostgresVerificationStore(),
+    )
     yield
 
 
 app = FastAPI(
     title="Complyr - RBI Compliance Operating System",
-    version="0.2.0",
-    description="RBI Ingestion Agent and Semantic Differentiator Agent.",
+    version="0.4.0",
+    docs_url="/docs" if api_docs_enabled() else None,
+    redoc_url="/redoc" if api_docs_enabled() else None,
+    openapi_url="/openapi.json" if api_docs_enabled() else None,
+    description=(
+        "Unified Compliance OS API: Ingestion, Semantic Differentiator, "
+        "Verifier, Remediation & Human Review, and Orchestration (Applicability runs as sidecar)."
+    ),
     lifespan=lifespan,
 )
 
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    return await security_headers_middleware(request, call_next)
+
+
+@app.middleware("http")
+async def api_key_authentication(request: Request, call_next):
+    import uuid
+
+    request.state.request_id = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex[:12]}"
+    # The auth middleware supplies tenant identity and scopes from the API key.
+    return await authenticate_scoped_request(request, call_next)
+
+
+def _error_code(status_code: int) -> str:
+    return {400: "BAD_REQUEST", 404: "NOT_FOUND", 409: "CONFLICT",
+            422: "VALIDATION_ERROR"}.get(status_code, "INTERNAL_ERROR")
+
+
+@app.exception_handler(HTTPException)
+async def api_http_error(request: Request, exc: HTTPException):
+    if exc.status_code >= 500:
+        message = "Internal server error"
+    elif exc.status_code == 404:
+        message = "Resource not found"
+    else:
+        message = exc.detail if isinstance(exc.detail, str) else "Request could not be completed"
+    return JSONResponse(status_code=exc.status_code, headers=exc.headers, content={
+        "error": {"code": _error_code(exc.status_code), "message": message,
+                  "request_id": getattr(request.state, "request_id", "req_unknown")}
+    })
+
+
+@app.exception_handler(RequestValidationError)
+async def api_validation_error(request: Request, exc: RequestValidationError):
+    return JSONResponse(status_code=422, content={
+        "error": {"code": "VALIDATION_ERROR", "message": "Request validation failed",
+                  "request_id": getattr(request.state, "request_id", "req_unknown")}
+    })
+
+
+@app.exception_handler(Exception)
+async def api_unexpected_error(request: Request, exc: Exception):
+    import logging
+
+    logging.getLogger(__name__).exception("Unhandled API error request_id=%s",
+                                          getattr(request.state, "request_id", "req_unknown"))
+    return JSONResponse(status_code=500, content={
+        "error": {"code": "INTERNAL_ERROR", "message": "Internal server error",
+                  "request_id": getattr(request.state, "request_id", "req_unknown")}
+    })
+
+
 app.include_router(semantic_diff_router)
 app.include_router(orchestration_router)
+app.include_router(verifier_router)
+app.include_router(remediation_router)
+app.include_router(regulatory_router)
+app.include_router(compliance_router)
+app.include_router(graph_router)
+app.include_router(fabric_router)
+app.include_router(prag_router)
+app.include_router(exports_router)
+app.include_router(kyc_router)
+app.include_router(vendor_router)
+app.include_router(console_router)
 
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/v1/regulations/sources", tags=["Regulations"])
+def list_regulatory_sources(include_disabled: bool = Query(default=True)):
+    """Return the registered regulatory source catalog (RBI, PMLA/FIU-IND, DPDP, FATF, MCA, SEBI)."""
+    from dataclasses import asdict
+    from app.sources import REGULATORY_SOURCES
+
+    items = REGULATORY_SOURCES if include_disabled else [s for s in REGULATORY_SOURCES if s.enabled]
+    return {"sources": [asdict(s) for s in items]}
+
+
+@app.get("/internal/auth/me", include_in_schema=False)
+def authenticated_principal(request: Request):
+    """Return the principal authenticated by this request's bearer key.
+
+    Used by the Applicability sidecar so both services validate the same key
+    against the same PostgreSQL key store.
+    """
+    return {
+        "tenant_id": request.state.tenant_id,
+        "applicability_company_id": request.state.applicability_company_id,
+        "api_key_id": request.state.api_key_id,
+        "permission": request.state.permission,
+        "scopes": list(request.state.scopes),
+    }
 
 
 @app.post("/crawl")
@@ -140,7 +304,7 @@ def quality_review(limit: int = Query(default=50, ge=1, le=200)):
 
 
 @app.get("/search")
-def search_documents(q: str = Query(min_length=2), limit: int = Query(default=10, ge=1, le=50)):
+def search_documents(q: str = Query(min_length=2, max_length=256), limit: int = Query(default=10, ge=1, le=50)):
     with SessionLocal() as session:
         query = func.plainto_tsquery("english", q)
         rank = func.ts_rank(TextChunk.search_vector, query)
@@ -208,3 +372,60 @@ def resolve_failure(failure_id: int):
             failure.resolved_at = datetime.now(timezone.utc)
             session.commit()
         return {"failure_id": failure_id, "status": "resolved"}
+
+
+@app.post("/pipeline/trigger", status_code=202, tags=["Pipeline"])
+def trigger_pipeline(
+    document_id: int = Query(...),
+    version_id: int = Query(...),
+    request: Request = None,
+):
+    """Manually enqueue the end-to-end compliance pipeline for a DocumentVersion."""
+    tenant_id = getattr(request.state, "tenant_id", None) if request else None
+    if not isinstance(tenant_id, str) or not tenant_id.strip():
+        raise HTTPException(status_code=401, detail="Authenticated tenant context required.")
+    tenant_id = tenant_id.strip()
+    with SessionLocal() as session:
+        if session.get(Document, document_id) is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        version = session.get(DocumentVersion, version_id)
+        if version is None:
+            raise HTTPException(status_code=404, detail="Document version not found")
+        if version.document_id != document_id:
+            raise HTTPException(status_code=422, detail=f"Version {version_id} does not belong to document {document_id}")
+    task = celery_app.send_task(
+        "app.tasks.run_compliance_pipeline_task",
+        args=[document_id, version_id, tenant_id],
+    )
+    return {"task_id": task.id, "document_id": document_id, "version_id": version_id, "status": "queued"}
+
+
+@app.get("/pipeline/runs", tags=["Pipeline"])
+def list_pipeline_runs(request: Request, limit: int = Query(default=20, ge=1, le=100)):
+    """List recent end-to-end compliance pipeline executions."""
+    tenant_id = request.state.tenant_id
+    with SessionLocal() as session:
+        runs = session.scalars(
+            select(PipelineRunRecord)
+            .where(PipelineRunRecord.tenant_id == tenant_id)
+            .order_by(desc(PipelineRunRecord.created_at)).limit(limit)
+        ).all()
+        return {
+            "runs": [
+                {
+                    "id": r.id,
+                    "document_id": r.document_id,
+                    "version_id": r.version_id,
+                    "base_version_id": r.base_version_id,
+                    "status": r.status,
+                    "diff_job_id": r.diff_job_id,
+                    "applicability_summary": r.applicability_summary,
+                    "verification_id": r.verification_id,
+                    "remediation_id": r.remediation_id,
+                    "error_message": r.error_message,
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                    "completed_at": r.completed_at.isoformat() if r.completed_at else None,
+                }
+                for r in runs
+            ]
+        }

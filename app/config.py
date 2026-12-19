@@ -14,6 +14,8 @@ class Settings:
     nvidia_api_key = os.getenv("NVIDIA_API_KEY", "")
     nvidia_base_url = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
     nemotron_model = os.getenv("NEMOTRON_MODEL", "nvidia/llama-3.1-nemotron-70b-instruct")
+    applicability_service_url = os.getenv("APPLICABILITY_SERVICE_URL", "http://applicability:8001")
+    auto_pipeline_enabled = os.getenv("AUTO_PIPELINE_ENABLED", "true").lower() == "true"
 
 
 settings = Settings()

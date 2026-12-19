@@ -7,6 +7,7 @@ import sys
 
 from app.crawler import Candidate, parse_date, process_pdf_content
 from app.db import init_db
+from app.security import MAX_PDF_BYTES, validate_rbi_url
 
 INCOMING_DIR = Path("/incoming").resolve()
 
@@ -26,11 +27,15 @@ def resolve_incoming_file(filename: str, *, require_pdf=True) -> Path:
 
 
 def import_one(path: Path, source_url: str, title: str, publication_date=None):
+    validated_url = validate_rbi_url(source_url, resolve_dns=False)
+    size = path.stat().st_size
+    if size == 0 or size > MAX_PDF_BYTES:
+        raise ValueError(f"Invalid PDF size ({size} bytes): {path.name}")
     candidate = Candidate(
-        url=source_url,
-        title=title,
+        url=validated_url,
+        title=title.strip()[:1000],
         source_name="manual_rbi_pdf",
-        listing_url=source_url,
+        listing_url=validated_url,
         publication_date=publication_date,
     )
     result = process_pdf_content(candidate, path.read_bytes(), "application/pdf")

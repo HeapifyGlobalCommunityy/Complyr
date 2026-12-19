@@ -13,6 +13,13 @@ def crawl_rbi_task():
     return crawl_rbi()
 
 
+@celery_app.task(name="app.tasks.run_compliance_pipeline_task", autoretry_for=(Exception,), retry_backoff=True, retry_kwargs={"max_retries": 2})
+def run_compliance_pipeline_task(document_id: int, version_id: int, tenant_id: str = "default"):
+    from app.pipeline import run_compliance_pipeline
+
+    return run_compliance_pipeline(document_id=document_id, version_id=version_id, tenant_id=tenant_id)
+
+
 @celery_app.task(name="app.tasks.retry_failure_task")
 def retry_failure_task(failure_id: int):
     with SessionLocal() as session:

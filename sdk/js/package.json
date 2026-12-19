@@ -1,0 +1,17 @@
+{
+  "name": "@complyr/sdk",
+  "version": "0.1.0",
+  "description": "One-API-Key JS/TS SDK for Complyr — India NBFC Compliance OS",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
