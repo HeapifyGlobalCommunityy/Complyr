@@ -53,6 +53,12 @@ _CONSOLE_HTML = """<!doctype html>
     nav button.active { background: var(--accent); color: #0b1220; }
     main { max-width: 1080px; margin: 0 auto; padding: 18px; }
     .panel { display: none; }
+    .card pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    #panel-atlas label { display: block; margin: 8px 0; }
+    #atlasMappings input:not([type="checkbox"]), #atlasMappings textarea {
+      display: block; width: 100%; min-width: 0; max-width: 100%; padding: 8px;
+      background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+    }
     .panel.active { display: block; }
     .card {
       background: var(--card); border: 1px solid var(--border);
@@ -94,11 +100,31 @@ _CONSOLE_HTML = """<!doctype html>
     <button type="button" data-tab="exports" class="secondary">Exports</button>
     <button type="button" data-tab="kyc" class="secondary">KYC / AML</button>
     <button type="button" data-tab="vendors" class="secondary">Vendors</button>
+    <button type="button" data-tab="atlas" class="secondary">Atlas Intake</button>
   </nav>
 
   <div id="status">Enter an API key (kept only in sessionStorage) to load tenant data.</div>
 
   <main>
+    <section id="panel-atlas" class="panel">
+      <h2>Atlas Intake</h2>
+      <p class="muted">Upload internal compliance documents, not borrower records. Every proposal needs explicit human review.
+        Scores are heuristic, not verification. OCR is local; semantic vision and external connectors are not enabled.</p>
+      <label>Document <input id="atlasFile" type="file" accept=".csv,.xlsx,.pdf,.txt,.png,.jpg,.jpeg" /></label>
+      <label>Source type <select id="atlasSourceKind">
+        <option value="risk_register">Risk register</option><option value="sop">SOP</option>
+        <option value="policy">Policy</option><option value="vendor_contract">Vendor contract</option>
+        <option value="los_export">LOS export</option><option value="lms_export">LMS export</option>
+        <option value="product_document">Product document</option><option value="consent_screen">Consent screen</option>
+        <option value="system_screenshot">System screenshot</option>
+      </select></label>
+      <button id="atlasUploadBtn" type="button">Upload for parsing</button>
+      <button id="atlasRefreshBtn" type="button" class="secondary">Refresh</button>
+      <label>Reviewer name (self-declared; API-key identity is logged)
+        <input id="atlasReviewer" type="text" maxlength="200" /></label>
+      <div id="atlasImports"></div>
+      <div id="atlasMappings"></div>
+    </section>
     <section id="panel-radar" class="panel active">
       <div class="row">
         <h2>Regulatory Radar</h2>
@@ -223,12 +249,156 @@ _CONSOLE_HTML = """<!doctype html>
             });
           } else if (tab === "vendors") {
             await loadVendors(false);
+          } else if (tab === "atlas") {
+            await loadAtlas();
           }
           setStatus("Loaded " + tab + ".");
         } catch (err) {
           setStatus("Error: " + err.message);
         }
       }
+
+      async function loadAtlas() {
+        const rows = await api("GET", "/v1/atlas/imports");
+        const box = document.getElementById("atlasImports");
+        box.replaceChildren();
+        (rows.imports || []).forEach(item => {
+          const card = el("div", { class: "card" });
+          card.appendChild(el("strong", null, item.filename + " - " + item.status));
+          const progress = item.review_progress || {};
+          card.appendChild(el("p", { class: "muted" }, "Mappings: " + (progress.total || 0) +
+            " | pending " + (progress.pending || 0) + " | approved " + (progress.approved || 0) +
+            " | rejected " + (progress.rejected || 0) + (progress.complete ? " | REVIEW COMPLETE" : "")));
+          if (item.error) card.appendChild(el("p", null, item.error));
+          const open = el("button", { type: "button", class: "secondary" }, "Review mappings");
+          open.addEventListener("click", () => showAtlasMappings(item.import_id).catch(e => setStatus(e.message)));
+          card.appendChild(open); box.appendChild(card);
+          const graph = el("button", { type: "button", class: "secondary" }, "View approved graph");
+          graph.addEventListener("click", async () => {
+            try {
+              const result = await api("GET", "/v1/atlas/imports/" + encodeURIComponent(item.import_id) + "/graph");
+              const box = document.getElementById("atlasMappings");
+              box.replaceChildren(el("p", null, "Showing " + result.nodes.length + " of " + result.total_nodes +
+                " approved nodes; edges are limited to this page. API supports limit/offset pagination."),
+                el("pre", null, JSON.stringify(result, null, 2)));
+            } catch (e) { setStatus(e.message); }
+          });
+          card.appendChild(graph);
+          if (progress.complete) {
+            const pack = el("button", { type: "button", class: "secondary" }, "Download validation evidence JSON");
+            pack.addEventListener("click", async () => {
+              try {
+                const result = await api("POST", "/v1/atlas/imports/" + encodeURIComponent(item.import_id) + "/evidence-pack");
+                const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }));
+                const a = el("a", { href: url, download: item.import_id + "-validation.json" });
+                a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+                setStatus("Evidence snapshot downloaded. It does not certify regulatory compliance.");
+              } catch (e) { setStatus(e.message); }
+            });
+            card.appendChild(pack);
+          }
+          if (item.status === "FAILED") {
+            const retry = el("button", { type: "button", class: "secondary" }, "Retry after fixing dependency/format issue");
+            retry.addEventListener("click", async () => {
+              try { await api("POST", "/v1/atlas/imports/" + encodeURIComponent(item.import_id) + "/retry"); await loadAtlas(); }
+              catch (e) { setStatus(e.message); }
+            });
+            card.appendChild(retry);
+          }
+        });
+      }
+
+      async function showAtlasMappings(importId) {
+        const box = document.getElementById("atlasMappings");
+        box.replaceChildren();
+        const selected = [];
+        let offset = 0;
+        const comments = el("textarea", { maxlength: "2000", "aria-label": "Atlas review comments", rows: "2" });
+        comments.placeholder = "Review comments (recorded in the audit trail)";
+        const count = el("p", { role: "status" }, "0 selected (maximum 100 per batch)");
+        const updateCount = () => { count.textContent = selected.filter(s => s.select.checked).length + " selected (maximum 100 per batch)"; };
+        box.appendChild(comments); box.appendChild(count);
+        const selectAll = el("button", { type: "button", class: "secondary" }, "Select up to 100 pending mappings");
+        selectAll.addEventListener("click", () => {
+          let remaining = 100;
+          selected.forEach(s => { s.select.checked = !s.select.disabled && remaining-- > 0; });
+          updateCount();
+        });
+        const clearAll = el("button", { type: "button", class: "secondary" }, "Clear selection");
+        clearAll.addEventListener("click", () => { selected.forEach(s => { s.select.checked = false; }); updateCount(); });
+        box.appendChild(selectAll); box.appendChild(clearAll);
+        let loading = false;
+        async function page() {
+          if (loading) return;
+          loading = true; more.disabled = true;
+          try {
+          const rows = await api("GET", "/v1/atlas/imports/" + encodeURIComponent(importId) + "/mappings?limit=100&offset=" + offset);
+          (rows.mappings || []).forEach(item => {
+            const p = item.proposal;
+            const card = el("div", { class: "card" });
+            const select = el("input", { type: "checkbox", "aria-label": "Select mapping" });
+            select.disabled = item.status !== "PENDING_REVIEW";
+            select.addEventListener("change", updateCount);
+            card.appendChild(select);
+            card.appendChild(el("strong", null, item.status + " | confidence " + item.confidence +
+              (p.high_risk ? " | HIGH RISK" : "") + (p.low_confidence ? " | LOW CONFIDENCE" : "")));
+            const fields = {};
+            for (const name of ["title", "description", "owner", "risk", "system", "product", "journey", "vendor",
+              "policy", "data_elements", "exceptions", "evidence"]) {
+              const label = el("label", null, name.replaceAll("_", " ") + " ");
+              const input = el(name === "description" ? "textarea" : "input", {
+                "aria-label": "Correct " + name.replaceAll("_", " "), maxlength: name === "title" ? "500" : "4000"
+              });
+              input.value = p.fields[name] || ""; input.disabled = select.disabled;
+              fields[name] = input; label.appendChild(input); card.appendChild(label);
+            }
+            card.appendChild(el("pre", null, JSON.stringify({ fields: p.fields, source: p.source, warnings: p.warnings }, null, 2)));
+            if (item.review) card.appendChild(el("pre", null, JSON.stringify({ recorded_review: item.review }, null, 2)));
+            selected.push({ item, select, fields }); box.appendChild(card);
+          });
+          offset += (rows.mappings || []).length;
+          more.disabled = (rows.mappings || []).length < 100;
+          } catch (e) { more.disabled = false; throw e; } finally { loading = false; }
+        }
+        const more = el("button", { type: "button", class: "secondary" }, "Load next 100");
+        more.addEventListener("click", () => page().catch(e => setStatus(e.message)));
+        for (const decision of ["APPROVED", "REJECTED"]) {
+          const button = el("button", { type: "button", class: decision === "APPROVED" ? "approve" : "reject" }, decision + " selected");
+          button.addEventListener("click", async () => {
+            try {
+              button.disabled = true;
+              const chosen = selected.filter(s => s.select.checked);
+              const reviewer = document.getElementById("atlasReviewer").value.trim();
+              if (!reviewer || !chosen.length || chosen.length > 100) throw new Error("Enter your name and select 1 to 100 mappings.");
+              if (!window.confirm("I have reviewed these mappings, their source and uncertainty. Record " + decision + "?")) return;
+              await api("POST", "/v1/atlas/imports/" + encodeURIComponent(importId) + "/review", {
+                confirm_human_review: true, reviewer_name: reviewer, comments: comments.value,
+                decisions: chosen.map(s => ({ mapping_id: s.item.mapping_id, decision,
+                  corrections: Object.fromEntries(Object.entries(s.fields).filter(([key, input]) =>
+                    input.value !== (s.item.proposal.fields[key] || "")).map(([key, input]) => [key, input.value])) }))
+              });
+              await loadAtlas(); await showAtlasMappings(importId); setStatus("Atlas review recorded.");
+            } catch (e) { setStatus(e.message); } finally { button.disabled = false; }
+          });
+          box.appendChild(button);
+        }
+        box.appendChild(more);
+        await page();
+      }
+
+      document.getElementById("atlasUploadBtn").addEventListener("click", async () => {
+        try {
+          const file = document.getElementById("atlasFile").files[0];
+          if (!getKey() || !file || file.size > 10 * 1024 * 1024) throw new Error("Connect and choose a file up to 10 MiB.");
+          const response = await fetch("/v1/atlas/imports?filename=" + encodeURIComponent(file.name) +
+            "&source_kind=" + encodeURIComponent(document.getElementById("atlasSourceKind").value), {
+            method: "POST", headers: { "Authorization": "Bearer " + getKey(), "Content-Type": "application/octet-stream" }, body: file
+          });
+          if (!response.ok) throw new Error("Upload failed (HTTP " + response.status + ").");
+          await loadAtlas(); setStatus("Saved; refresh after the worker parses the document.");
+        } catch (e) { setStatus(e.message); }
+      });
+      document.getElementById("atlasRefreshBtn").addEventListener("click", () => loadAtlas().catch(e => setStatus(e.message)));
 
       async function loadVendors(alertsOnly) {
         const rows = await api("GET", alertsOnly ? "/v1/vendors/alerts" : "/v1/vendors");
@@ -249,6 +419,9 @@ _CONSOLE_HTML = """<!doctype html>
         const v = keyInput.value.trim();
         if (!v) return setStatus("API key cannot be empty.");
         sessionStorage.setItem(KEY_STORE, v);
+        document.getElementById("atlasImports").replaceChildren();
+        document.getElementById("atlasMappings").replaceChildren();
+        document.getElementById("atlasReviewer").value = "";
         keyInput.value = "";
         setStatus("Connected. Loading active tab...");
         const active = document.querySelector("#tabs button.active");
@@ -257,6 +430,9 @@ _CONSOLE_HTML = """<!doctype html>
 
       document.getElementById("clearKeyBtn").addEventListener("click", () => {
         sessionStorage.removeItem(KEY_STORE);
+        document.getElementById("atlasImports").replaceChildren();
+        document.getElementById("atlasMappings").replaceChildren();
+        document.getElementById("atlasReviewer").value = "";
         setStatus("API key cleared from session.");
       });
 

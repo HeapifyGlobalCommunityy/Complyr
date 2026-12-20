@@ -6,8 +6,7 @@ from datetime import date, datetime, timezone
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from compliance.models import AssessmentStatus, ComplianceCheckRequest
-from regulatory.job_manager import InMemoryJobManager
-from regulatory.models import AuditEvent, JobType
+from regulatory.models import AuditEvent
 from regulatory.repositories import InMemoryAssessmentRepo, InMemoryAuditRepo
 
 router = APIRouter(prefix="/v1/compliance", tags=["compliance"])
@@ -72,15 +71,7 @@ async def create_check(body: ComplianceCheckRequest, request: Request,
         result = await service.check(tenant_id, body)
         return result.model_dump(mode="json")
 
-    async def execute(job):
-        job.current_stage = "assessment"
-        job.progress = {"assessment": 25, "verification": 0, "persistence": 0}
-        result = await service.check(tenant_id, body)
-        job.current_stage = "verification"
-        job.progress = {"assessment": 100, "verification": 100, "persistence": 100}
-        return result.check_id
-
-    job = await jobs.submit(tenant_id, JobType.compliance_check, execute)
+    job = await jobs.submit_check(tenant_id, body, service)
     response.status_code = 202
     return {"job_id": job.job_id, "status": "queued"}
 

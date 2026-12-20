@@ -23,6 +23,18 @@ celery_app.conf.update(
     result_expires=3600,
     broker_transport_options={"visibility_timeout": 600},
     beat_schedule={
+        "recover-atlas-intake": {
+            "task": "app.tasks.run_atlas_intake_task",
+            "schedule": 30.0,
+        },
+        "recover-orchestration": {
+            "task": "app.tasks.recover_orchestration_task",
+            "schedule": 30.0,
+        },
+        "recover-background-checks": {
+            "task": "app.tasks.run_background_check_task",
+            "schedule": 30.0,
+        },
         "daily-rbi-crawl": {
             "task": "app.tasks.crawl_rbi_task",
             "schedule": crontab(minute=0, hour=2),
