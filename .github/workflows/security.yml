@@ -24,24 +24,28 @@ jobs:
           python-version: "3.12"
 
       - name: Install security scanners
-        run: pip install bandit semgrep pip-audit
+        id: install-scanners
+        run: pip install 'bandit[sarif]' semgrep pip-audit
 
       - name: Bandit (Python SAST)
-        run: bandit -r app orchestration compliance regulatory team3_remediation verifier_agent -ll --severity-level high -f sarif -o bandit.sarif || true
+        run: bandit -r app orchestration compliance regulatory team3_remediation verifier_agent --severity-level high -f sarif -o bandit.sarif
 
       - name: Upload Bandit SARIF
-        uses: github/codeql-action/upload-sarif@v3
-        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() && hashFiles('bandit.sarif') != '' }}
         with:
           sarif_file: bandit.sarif
 
       - name: Semgrep (SAST)
+        if: ${{ !cancelled() && steps.install-scanners.outcome == 'success' }}
         run: semgrep scan --config p/python --config p/fastapi --config p/owasp-top-ten --error --severity ERROR
 
       - name: pip-audit (Dependency SCA)
+        if: ${{ !cancelled() && steps.install-scanners.outcome == 'success' }}
         run: pip-audit -r requirements.txt --strict
 
       - name: Gitleaks (Secret Scanning)
+        if: ${{ !cancelled() }}
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -61,7 +65,7 @@ jobs:
         run: docker build -t complyr-api:${{ github.sha }} .
 
       - name: Trivy image scan (fail on HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: complyr-api:${{ github.sha }}
           format: sarif
@@ -70,14 +74,14 @@ jobs:
           exit-code: "1"
 
       - name: Upload Trivy SARIF
-        uses: github/codeql-action/upload-sarif@v3
-        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() && hashFiles('trivy.sarif') != '' }}
         with:
           sarif_file: trivy.sarif
 
   dast-zap:
     runs-on: ubuntu-latest
-    if: github.event_name == 'schedule' || github.event_name == 'pull_request'
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'pull_request') && vars.STAGING_URL != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: ZAP Baseline Scan (when STAGING_URL is configured)

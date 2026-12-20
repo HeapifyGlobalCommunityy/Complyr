@@ -8,8 +8,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        tesseract-ocr \
-        tesseract-ocr-eng \
+        tesseract-ocr=5.3.0-2 \
+        tesseract-ocr-eng=1:4.1.0-2 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 complyr \
     && useradd --system --uid 10001 --gid complyr --no-create-home complyr
