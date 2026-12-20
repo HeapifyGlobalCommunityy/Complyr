@@ -68,11 +68,11 @@ class RecordingService:
     def __init__(self):
         self.calls = []
 
-    def start_regulatory(self, document, previous_document=None):
+    def start_regulatory(self, document, previous_document=None, *, dispatch_targets=None, run_async=False):
         self.calls.append(("regulatory", document))
         return {"status": "ACCEPTED"}
 
-    def start_assessment(self, tenant_id, event, profile, regulation):
+    def start_assessment(self, tenant_id, event, profile, regulation, *, run_async=False):
         self.calls.append(("assessment", event, profile))
         return {"status": "ACCEPTED"}
 
@@ -80,8 +80,8 @@ class RecordingService:
 @pytest.fixture
 def client_and_service(monkeypatch):
     fake = RecordingService()
-    monkeypatch.setattr(orchestration_api, "service", fake)
     app = FastAPI()
+    app.state.orchestration_service = fake
     app.dependency_overrides[orchestration_api.actor] = lambda: "tenant-a"
     app.include_router(orchestration_api.router)
     return TestClient(app), fake

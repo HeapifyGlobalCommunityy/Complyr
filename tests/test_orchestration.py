@@ -212,8 +212,8 @@ def test_orchestration_api_runs_retry_and_async(service, monkeypatch):
     from fastapi.testclient import TestClient
     import orchestration.api as orch_api
 
-    monkeypatch.setattr(orch_api, "service", service)
     test_app = FastAPI()
+    test_app.state.orchestration_service = service
 
     @test_app.middleware("http")
     async def inject_scoped_tenant(request: Request, call_next):
@@ -236,3 +236,62 @@ def test_orchestration_api_runs_retry_and_async(service, monkeypatch):
 
     missing_retry = client.post("/v1/orchestration/runs/nonexistent/retry")
     assert missing_retry.status_code == 404
+@pytest.mark.parametrize("adapter_name,stage", [("ImpactAdapter", "impact"), ("RemediationAdapter", "remediation")])
+def test_failed_assessment_stage_stops_without_review(service, monkeypatch, adapter_name, stage):
+    import orchestration.adapters as adapters
+
+    def fail(*args, **kwargs):
+        raise ValueError("invalid agent output")
+
+    monkeypatch.setattr(getattr(adapters, adapter_name), "invoke", fail)
+    result = service.start_assessment("tenant-a", event(), profile(), regulation())
+    if stage == "remediation":
+        result = service.resume(result["workflow_id"], {
+            "decision": "APPROVED", "reviewer_id": "u1",
+            "reviewer_role": "Compliance", "authenticated": True,
+        }, "tenant-a")
+    assert result["status"] == "FAILED"
+    assert result["error"]["stage"] == stage
+    assert "__interrupt__" not in result
+    assert service.status(result["workflow_id"], "tenant-a")["status"] == "FAILED"
+
+
+def test_graph_a_idempotently_dispatches_verified_event_to_graph_b(service):
+    doc = {"document_id": "doc-2", "version_id": "v2", "title": "Directions", "content_hash": "new-2",
+           "artifact_ref": "artifact://reg/v2", "semantic_changes": [{"new_text_span": "shall maintain evidence",
+           "citation": "rbi:doc-2#7.2", "requires_human_review": False}]}
+    old = {"document_id": "doc-2", "version_id": "v1", "content_hash": "old-2", "artifact_ref": "artifact://reg/v1"}
+    target = {"profile": profile(), "regulation": regulation()}
+    result = service.start_regulatory(doc, old, [target])
+    event_id = result["verified_change_event"]["event_id"]
+    assert result["dispatch"][0]["tenant_id"] == "tenant-a"
+    assert service.dispatch_status(event_id)[0]["status"] == "DISPATCHED"
+    assert service.dispatch(result["verified_change_event"], [profile()], {"tenant-a": regulation()}) == []
+    assert len(service.dispatch_status(event_id)) == 1
+
+
+def test_failed_dispatch_can_be_repaired_without_duplicate_outbox_row(service):
+    first = service.dispatch(event(), [profile()], {})
+    assert first[0]["error"]["type"] == "KeyError"
+    assert service.dispatch_status(event()["event_id"])[0]["status"] == "RETRY"
+    repaired = service.dispatch(event(), [profile()], {"tenant-a": regulation()})
+    assert "result" in repaired[0]
+    rows = service.dispatch_status(event()["event_id"])
+    assert len(rows) == 1
+    assert rows[0]["status"] == "DISPATCHED"
+
+
+def test_regulatory_review_resume_preserves_and_dispatches_targets(service):
+    doc = {"document_id": "doc-review", "version_id": "v2", "title": "Directions",
+           "content_hash": "review-new", "artifact_ref": "artifact://reg/review-v2",
+           "semantic_changes": [{"new_text_span": "shall maintain evidence",
+                                  "citation": "rbi:doc-review#7.2", "requires_human_review": True}]}
+    old = {"document_id": "doc-review", "version_id": "v1", "content_hash": "review-old",
+           "artifact_ref": "artifact://reg/review-v1"}
+    paused = service.start_regulatory(doc, old, [{"profile": profile(), "regulation": regulation()}])
+    assert "__interrupt__" in paused
+    completed = service.resume(paused["workflow_id"], {"decision": "APPROVED", "reviewer_id": "legal-1",
+        "reviewer_role": "Legal", "authenticated": True})
+    assert completed["status"] == "COMPLETED"
+    assert completed["dispatch"][0]["tenant_id"] == "tenant-a"
+    assert service.dispatch_status(completed["verified_change_event"]["event_id"])[0]["status"] == "DISPATCHED"

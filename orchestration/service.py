@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import uuid
 from pathlib import Path
@@ -29,8 +30,9 @@ def _normalize_role(role: str) -> str:
 
 
 class OrchestrationService:
-    def __init__(self, data_dir: str | Path = "data/orchestration"):
-        root = Path(data_dir); root.mkdir(parents=True, exist_ok=True)
+    def __init__(self, data_dir: str | Path | None = None):
+        root = Path(data_dir or os.getenv("ORCHESTRATION_DATA_DIR", "data/orchestration"))
+        root.mkdir(parents=True, exist_ok=True)
         self.store = WorkflowStore(root / "workflows.sqlite3")
         self.checkpoint_connection = sqlite3.connect(root / "checkpoints.sqlite3", check_same_thread=False)
         self.checkpointer = SqliteSaver(self.checkpoint_connection)
@@ -45,13 +47,15 @@ class OrchestrationService:
         self,
         document: dict[str, Any],
         previous_document: dict[str, Any] | None = None,
+        dispatch_targets: list[dict[str, Any]] | None = None,
         *,
         run_async: bool = False,
     ):
         idem = self.key({"document": document.get("content_hash"), "previous": (previous_document or {}).get("content_hash")})
         workflow_id = f"reg-{uuid.uuid4()}"
         initial = {"schema_version": SCHEMA_VERSION, "workflow_id": workflow_id, "idempotency_key": idem,
-                   "document": document, "previous_document": previous_document, "status": "RUNNING", "audit": []}
+                   "document": document, "previous_document": previous_document,
+                   "dispatch_targets": dispatch_targets or [], "status": "RUNNING", "audit": []}
         actual, created = self.store.create_run(workflow_id, "regulatory", None, idem, initial_state=initial)
         if not created:
             return self.store.get_run(actual)
@@ -145,6 +149,8 @@ class OrchestrationService:
     ) -> dict[str, Any]:
         try:
             result = graph.invoke(payload, {"configurable": {"thread_id": thread_id or workflow_id}})
+            if graph is self.regulatory_graph:
+                self._dispatch_completed_regulatory(result)
             self._persist(workflow_id, tenant_id, result)
             return result
         except Exception as exc:
@@ -165,6 +171,15 @@ class OrchestrationService:
 
     def pending_reviews(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
         return self.store.list_pending_reviews(tenant_id)
+
+    def _dispatch_completed_regulatory(self, result: dict[str, Any]):
+        if result.get("status") != "COMPLETED" or not result.get("verified_change_event"):
+            return
+        event = result["verified_change_event"]
+        for target in result.get("dispatch_targets", []):
+            self.store.enqueue_dispatch(event, target)
+        if result.get("dispatch_targets"):
+            result["dispatch"] = self.drain_dispatches(event["event_id"])
 
     def _persist(self, workflow_id: str, tenant_id: str | None, result: dict[str, Any]):
         status = "PAUSED" if "__interrupt__" in result else result.get("status", "UNKNOWN")
@@ -200,11 +215,27 @@ class OrchestrationService:
         self.store.conn.close()
 
     def dispatch(self, event: dict[str, Any], tenants: list[dict[str, Any]], regulations: dict[str, dict[str, Any]]):
+        for profile in tenants:
+            tenant_id = profile["id"]
+            target = {"profile": profile, "regulation": regulations.get(tenant_id)}
+            self.store.enqueue_dispatch(event, target)
+        return self.drain_dispatches(event["event_id"])
+
+    def drain_dispatches(self, event_id: str | None = None, tenant_id: str | None = None):
         results = []
-        for item in tenants:
-            tenant_id = item["id"]
+        for item in self.store.pending_dispatches(event_id, tenant_id):
+            payload, tenant_id = item["payload"], item["tenant_id"]
             try:
-                results.append({"tenant_id": tenant_id, "result": self.start_assessment(tenant_id, event, item, regulations[tenant_id])})
+                if payload.get("regulation") is None:
+                    raise KeyError(f"regulation missing for tenant {tenant_id}")
+                result = self.start_assessment(tenant_id, payload["event"], payload["profile"], payload["regulation"])
+                self.store.complete_dispatch(item["id"], result["workflow_id"])
+                results.append({"tenant_id": tenant_id, "outbox_id": item["id"], "result": result})
             except Exception as exc:
-                results.append({"tenant_id": tenant_id, "error": {"type": type(exc).__name__, "message": str(exc)}})
+                self.store.fail_dispatch(item["id"], f"{type(exc).__name__}: {exc}")
+                results.append({"tenant_id": tenant_id, "outbox_id": item["id"],
+                                "error": {"type": type(exc).__name__, "message": str(exc)}})
         return results
+
+    def dispatch_status(self, event_id: str, tenant_id: str | None = None):
+        return self.store.dispatch_status(event_id, tenant_id)

@@ -133,7 +133,7 @@ def build_assessment_graph(checkpointer=None):
 
     def verify_node(state: AssessmentState):
         try:
-            value = verifier.verify_impact(state["impact"])
+            value = verifier.verify_impact(state["impact"], state)
             return {"verification": value, "status": value["decision"], "audit": audit_event(state, "impact_verification.completed", decision=value["decision"])}
         except Exception as exc: return _failure(state, "impact_verification", exc)
 
@@ -185,10 +185,13 @@ def build_assessment_graph(checkpointer=None):
     graph.add_conditional_edges("applicability", lambda s: s["status"], {"APPLICABLE": "impact", "NOT_APPLICABLE": "record_closure", "UNKNOWN": "applicability_gate", "FAILED": END})
     graph.add_edge("applicability_gate", "applicability_review")
     graph.add_conditional_edges("applicability_review", lambda s: s["status"], {"APPLICABLE": "impact", "NOT_APPLICABLE": "record_closure"})
-    graph.add_edge("record_closure", END); graph.add_edge("impact", "verifier")
+    graph.add_edge("record_closure", END)
+    graph.add_conditional_edges("impact", lambda s: "stop" if s["status"] == "FAILED" else "continue",
+                                {"stop": END, "continue": "verifier"})
     graph.add_conditional_edges("verifier", lambda s: s["status"], {"VERIFIED": "remediation", "REVIEW_REQUIRED": "verification_review", "FAILED_VERIFICATION": END, "FAILED": END})
     graph.add_conditional_edges("verification_review", lambda s: s["status"], {"VERIFIED": "remediation", "FAILED_VERIFICATION": END})
-    graph.add_edge("remediation", "remediation_gate")
+    graph.add_conditional_edges("remediation", lambda s: "stop" if s["status"] == "FAILED" else "continue",
+                                {"stop": END, "continue": "remediation_gate"})
     graph.add_edge("remediation_gate", "human_review")
     graph.add_conditional_edges("human_review", lambda s: s["status"], {"PLAN_APPROVED": "audit", "PLAN_REJECTED": END, "CHANGES_REQUESTED": "remediation"})
     graph.add_edge("audit", END)

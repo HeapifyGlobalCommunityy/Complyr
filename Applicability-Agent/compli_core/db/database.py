@@ -11,7 +11,10 @@ from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Tuple
 
 
-DB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+DB_DIR = os.getenv(
+    "APPLICABILITY_DATA_DIR",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data"),
+)
 DB_PATH = os.path.join(DB_DIR, "complyr.db")
 
 

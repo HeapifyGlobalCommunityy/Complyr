@@ -4,6 +4,7 @@ __pycache__/
 *.pyo
 *.pyd
 .pytest_cache/
+.test-runs/
 .mypy_cache/
 .ruff_cache/
 

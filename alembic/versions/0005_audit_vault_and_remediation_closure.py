@@ -22,6 +22,10 @@ def _existing_tables() -> set[str]:
 
 
 def upgrade() -> None:
+    # Preserve descriptive revision IDs: Alembic's default VARCHAR(32) is too short.
+    if op.get_bind().dialect.name == "postgresql":
+        op.alter_column("alembic_version", "version_num",
+                        existing_type=sa.String(32), type_=sa.String(128), existing_nullable=False)
     existing = _existing_tables()
 
     if "audit_evidence_entries" not in existing:

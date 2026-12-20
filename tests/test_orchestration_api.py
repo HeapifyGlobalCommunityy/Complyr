@@ -1,0 +1,86 @@
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+
+from orchestration.api import router
+from orchestration.service import OrchestrationService
+
+
+def make_client(tmp_path, tenant_id="tenant-a"):
+    app = FastAPI()
+    service = OrchestrationService(tmp_path)
+    app.state.orchestration_service = service
+    @app.middleware("http")
+    async def authenticated_test_tenant(request: Request, call_next):
+        # Authentication is tested separately through the real auth middleware.
+        request.state.tenant_id = tenant_id
+        return await call_next(request)
+    app.include_router(router)
+    return TestClient(app), service
+
+
+def test_dispatch_reads_and_retries_are_tenant_scoped(tmp_path):
+    client, service = make_client(tmp_path)
+    try:
+        for tenant in ("tenant-a", "tenant-b"):
+            service.store.enqueue_dispatch({"event_id": "shared"},
+                                           {"profile": {"id": tenant}, "regulation": None})
+        response = client.get("/v1/orchestration/events/shared/dispatch")
+        assert response.status_code == 200
+        assert [row["tenant_id"] for row in response.json()] == ["tenant-a"]
+        response = client.post("/v1/orchestration/events/shared/dispatch/retry")
+        assert response.status_code == 200
+        assert [row["tenant_id"] for row in response.json()] == ["tenant-a"]
+        other = service.dispatch_status("shared", "tenant-b")
+        assert other[0]["attempts"] == 0
+        assert other[0]["status"] == "PENDING"
+    finally:
+        service.close()
+
+
+def test_router_requires_authenticated_tenant_and_initialized_service():
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    assert client.get("/v1/orchestration/runs").status_code == 401
+
+
+def test_main_application_has_unique_routes_and_no_reference_platform():
+    from app.main import app
+
+    routes = [(route.path, method) for route in app.routes
+              for method in (getattr(route, "methods", None) or ())]
+    assert len(routes) == len(set(routes))
+    assert all(not route.endpoint.__module__.startswith("platform_core")
+               for route in app.routes if hasattr(route, "endpoint"))
+
+
+def test_regulatory_api_uses_injected_service_and_reports_contract_mode(tmp_path):
+    client, service = make_client(tmp_path)
+    try:
+        response = client.post("/v1/orchestration/regulatory", headers={"Authorization": "Bearer test-token"}, json={
+            "document": {"document_id": "api-doc", "version_id": "v2", "title": "Directions",
+                         "content_hash": "new", "artifact_ref": "artifact://api/v2",
+                         "semantic_changes": [{"new_text_span": "shall retain evidence",
+                                               "citation": "rbi:api-doc#1", "requires_human_review": False}]},
+            "previous_document": {"document_id": "api-doc", "version_id": "v1", "content_hash": "old",
+                                  "artifact_ref": "artifact://api/v1"},
+        })
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "COMPLETED"
+        assert body["ingestion"]["integration_mode"] == "contract_input"
+        assert body["verification"]["verification_mode"] == "contract_input"
+    finally:
+        service.close()
+
+
+def test_assessment_api_enforces_tenant_header(tmp_path):
+    client, service = make_client(tmp_path, tenant_id="tenant-b")
+    try:
+        response = client.post("/v1/orchestration/assessments", headers={
+            "Authorization": "Bearer test-token", "X-Tenant-ID": "tenant-b"
+        }, json={"tenant_id": "tenant-a", "event": {"event_id": "e1"},
+                 "profile": {"id": "tenant-a"}, "regulation": {}})
+        assert response.status_code == 403
+    finally:
+        service.close()

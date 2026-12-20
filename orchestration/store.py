@@ -34,6 +34,14 @@ class WorkflowStore:
           workflow_id TEXT NOT NULL, reviewer_id TEXT NOT NULL, decision_json TEXT NOT NULL,
           created_at TEXT NOT NULL, PRIMARY KEY(workflow_id, reviewer_id, created_at)
         );
+        CREATE TABLE IF NOT EXISTS dispatch_outbox (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL,
+          tenant_id TEXT NOT NULL, payload_json TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'PENDING', attempts INTEGER NOT NULL DEFAULT 0,
+          assessment_workflow_id TEXT, last_error TEXT,
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+          UNIQUE(event_id, tenant_id)
+        );
         """)
         try:
             self.conn.execute("ALTER TABLE runs ADD COLUMN initial_json TEXT")
@@ -184,8 +192,15 @@ class WorkflowStore:
 
     def append_event(self, workflow_id: str, tenant_id: str | None, event_type: str, payload: dict[str, Any]):
         raw = json.dumps(payload, sort_keys=True, default=str)
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        existing = self.conn.execute(
+            "SELECT 1 FROM events WHERE workflow_id=? AND event_type=? AND payload_hash=?",
+            (workflow_id, event_type, digest),
+        ).fetchone()
+        if existing:
+            return
         self.conn.execute("INSERT INTO events(workflow_id,tenant_id,event_type,payload_json,payload_hash,created_at) VALUES (?,?,?,?,?,?)",
-                          (workflow_id, tenant_id, event_type, raw, hashlib.sha256(raw.encode()).hexdigest(), utcnow()))
+                          (workflow_id, tenant_id, event_type, raw, digest, utcnow()))
         self.conn.commit()
 
     def history(self, workflow_id: str, tenant_id: str | None = None) -> list[dict[str, Any]]:
@@ -199,3 +214,59 @@ class WorkflowStore:
         self.conn.execute("INSERT INTO approvals VALUES (?,?,?,?)",
                           (workflow_id, decision["reviewer_id"], json.dumps(decision), utcnow()))
         self.conn.commit()
+
+    def enqueue_dispatch(self, event: dict[str, Any], target: dict[str, Any]) -> bool:
+        tenant_id = target["profile"]["id"]
+        now = utcnow()
+        payload = json.dumps({"event": event, **target}, sort_keys=True, default=str)
+        cursor = self.conn.execute(
+            "INSERT INTO dispatch_outbox(event_id,tenant_id,payload_json,status,attempts,created_at,updated_at) "
+            "VALUES (?,?,?,'PENDING',0,?,?) "
+            "ON CONFLICT(event_id,tenant_id) DO UPDATE SET "
+            "payload_json=CASE WHEN dispatch_outbox.status='RETRY' THEN excluded.payload_json ELSE dispatch_outbox.payload_json END, "
+            "status=CASE WHEN dispatch_outbox.status='RETRY' THEN 'PENDING' ELSE dispatch_outbox.status END, "
+            "updated_at=excluded.updated_at",
+            (event["event_id"], tenant_id, payload, now, now),
+        )
+        self.conn.commit()
+        return cursor.rowcount == 1
+
+    def pending_dispatches(self, event_id: str | None = None, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM dispatch_outbox WHERE status IN ('PENDING','RETRY')"
+        args: list[Any] = []
+        if event_id:
+            sql += " AND event_id=?"
+            args.append(event_id)
+        if tenant_id is not None:
+            sql += " AND tenant_id=?"
+            args.append(tenant_id)
+        sql += " ORDER BY id"
+        rows = []
+        for row in self.conn.execute(sql, args):
+            value = dict(row)
+            value["payload"] = json.loads(value.pop("payload_json"))
+            rows.append(value)
+        return rows
+
+    def complete_dispatch(self, outbox_id: int, workflow_id: str):
+        self.conn.execute(
+            "UPDATE dispatch_outbox SET status='DISPATCHED', assessment_workflow_id=?, attempts=attempts+1, "
+            "last_error=NULL, updated_at=? WHERE id=?",
+            (workflow_id, utcnow(), outbox_id),
+        )
+        self.conn.commit()
+
+    def fail_dispatch(self, outbox_id: int, error: str):
+        self.conn.execute(
+            "UPDATE dispatch_outbox SET status='RETRY', attempts=attempts+1, last_error=?, updated_at=? WHERE id=?",
+            (error[:4000], utcnow(), outbox_id),
+        )
+        self.conn.commit()
+
+    def dispatch_status(self, event_id: str, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        tenant_filter = " AND tenant_id=?" if tenant_id is not None else ""
+        args = (event_id, tenant_id) if tenant_id is not None else (event_id,)
+        return [dict(row) for row in self.conn.execute(
+            "SELECT id,event_id,tenant_id,status,attempts,assessment_workflow_id,last_error,created_at,updated_at "
+            f"FROM dispatch_outbox WHERE event_id=?{tenant_filter} ORDER BY id", args
+        )]

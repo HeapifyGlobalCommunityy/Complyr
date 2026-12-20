@@ -42,11 +42,13 @@ services:
   api:
     build: .
     env_file: .env
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./data:/data
+    environment:
+      ORCHESTRATION_DATA_DIR: /data/orchestration
     networks:
       - internal_net
       - egress_net
@@ -70,10 +72,12 @@ services:
     build: ./Applicability-Agent
     environment:
       COMPLYR_AUTH_URL: http://api:8000/internal/auth/me
+      APPLICABILITY_DATA_DIR: /data/applicability
     ports:
       - "127.0.0.1:8001:8001"
     volumes:
       - ./Applicability-Agent:/app:ro
+      - ./data/applicability:/data/applicability
     networks:
       - internal_net
     read_only: true
@@ -90,9 +94,17 @@ services:
     build: .
     env_file: .env
     command: ["celery", "-A", "app.celery_app:celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from app.celery_app import celery_app; import socket; assert celery_app.control.ping(destination=['celery@' + socket.gethostname()], timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     volumes:
       - ./data:/data
       - ./incoming:/incoming:ro
+    environment:
+      ORCHESTRATION_DATA_DIR: /data/orchestration
     networks:
       - internal_net
       - egress_net

@@ -83,6 +83,8 @@ def _gap(impact_id: str) -> ImpactAssessmentInput:
 
 # ---------- migrations ----------
 def test_migration_adds_tenant_id_to_pipeline_runs(engine):
+    version_columns = {c["name"]: c for c in inspect(engine).get_columns("alembic_version")}
+    assert version_columns["version_num"]["type"].length >= 128
     columns = {c["name"]: c for c in inspect(engine).get_columns("pipeline_runs")}
     assert "tenant_id" in columns
     assert columns["tenant_id"]["nullable"] is False

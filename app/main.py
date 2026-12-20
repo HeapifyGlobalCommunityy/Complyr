@@ -13,6 +13,7 @@ from app.db import SessionLocal, init_db
 from app.models import Document, DocumentVersion, IngestionFailure, PipelineRunRecord, TextChunk
 from app.semantic_diff.router import router as semantic_diff_router
 from orchestration.api import router as orchestration_router
+from orchestration.service import OrchestrationService
 from team3_remediation.api import router as remediation_router
 from verifier_agent.verifier.agent import VerifierAgent
 from verifier_agent.verifier.ports import (
@@ -48,6 +49,8 @@ from app.security import security_headers_middleware
 @asynccontextmanager
 async def lifespan(fastapi_app: FastAPI):
     init_db()
+    orchestration_service = OrchestrationService()
+    fastapi_app.state.orchestration_service = orchestration_service
     regulations = PostgresRegulationRepo()
     audits = PostgresAuditRepo()
     fastapi_app.state.regulation_repo = regulations
@@ -81,7 +84,10 @@ async def lifespan(fastapi_app: FastAPI):
         llm=NemotronLLMClient(),
         store=PostgresVerificationStore(),
     )
-    yield
+    try:
+        yield
+    finally:
+        orchestration_service.close()
 
 
 app = FastAPI(

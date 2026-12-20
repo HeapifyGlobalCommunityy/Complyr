@@ -41,6 +41,8 @@ class RegulatoryState(TypedDict):
     idempotency_key: str
     document: dict[str, Any]
     previous_document: NotRequired[dict[str, Any] | None]
+    dispatch_targets: NotRequired[list[dict[str, Any]]]
+    dispatch: NotRequired[list[dict[str, Any]]]
     ingestion: NotRequired[dict[str, Any]]
     diff: NotRequired[dict[str, Any]]
     verification: NotRequired[dict[str, Any]]

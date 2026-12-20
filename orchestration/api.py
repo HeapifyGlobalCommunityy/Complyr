@@ -1,11 +1,17 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .adapters import AgentUnavailable, InvalidAgentOutput
 from .service import OrchestrationService
 
 router = APIRouter(prefix="/v1/orchestration", tags=["orchestration"])
-service = OrchestrationService()
+
+
+def get_service(request: Request) -> OrchestrationService:
+    service = getattr(request.app.state, "orchestration_service", None)
+    if service is None:
+        raise HTTPException(503, "orchestration service is not initialized")
+    return service
 
 
 class DocumentIn(BaseModel):
@@ -32,6 +38,7 @@ class StartRegulatory(BaseModel):
     document: DocumentIn
     previous_document: dict | None = None
     run_async: bool = False
+    dispatch_targets: list[dict] = Field(default_factory=list)
 
 
 class StartAssessment(BaseModel):
@@ -73,9 +80,13 @@ def start_regulatory(
     body: StartRegulatory,
     background_tasks: BackgroundTasks,
     _: str | None = Depends(actor),
+    service: OrchestrationService = Depends(get_service),
 ):
     try:
-        result = service.start_regulatory(body.document.model_dump(), body.previous_document, run_async=body.run_async)
+        result = service.start_regulatory(
+            body.document.model_dump(), body.previous_document,
+            dispatch_targets=body.dispatch_targets, run_async=body.run_async,
+        )
         if body.run_async and result and result.get("status") == "RUNNING":
             background_tasks.add_task(service.execute_background, result["workflow_id"], None)
         return result
@@ -88,6 +99,7 @@ def start_assessment(
     body: StartAssessment,
     background_tasks: BackgroundTasks,
     tenant: str | None = Depends(actor),
+    service: OrchestrationService = Depends(get_service),
 ):
     if body.tenant_id is not None and tenant != body.tenant_id:
         raise HTTPException(403, "tenant boundary mismatch")
@@ -109,18 +121,20 @@ def list_runs(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     tenant: str | None = Depends(actor),
+    service: OrchestrationService = Depends(get_service),
 ):
     runs = service.list_runs(tenant_id=tenant, graph=graph, status=status, limit=limit, offset=offset)
     return {"runs": runs, "count": len(runs)}
 
 
 @router.get("/reviews/pending")
-def pending_reviews(tenant: str | None = Depends(actor)):
+def pending_reviews(tenant: str | None = Depends(actor), service: OrchestrationService = Depends(get_service)):
     return {"reviews": service.pending_reviews(tenant)}
 
 
 @router.get("/runs/{workflow_id}")
-def status(workflow_id: str, tenant: str | None = Depends(actor)):
+def status(workflow_id: str, tenant: str | None = Depends(actor),
+           service: OrchestrationService = Depends(get_service)):
     value = service.status(workflow_id, tenant)
     if not value:
         raise HTTPException(404, "run not found")
@@ -128,12 +142,14 @@ def status(workflow_id: str, tenant: str | None = Depends(actor)):
 
 
 @router.get("/runs/{workflow_id}/history")
-def history(workflow_id: str, tenant: str | None = Depends(actor)):
+def history(workflow_id: str, tenant: str | None = Depends(actor),
+            service: OrchestrationService = Depends(get_service)):
     return service.history(workflow_id, tenant)
 
 
 @router.post("/runs/{workflow_id}/retry")
-def retry(workflow_id: str, tenant: str | None = Depends(actor)):
+def retry(workflow_id: str, tenant: str | None = Depends(actor),
+          service: OrchestrationService = Depends(get_service)):
     try:
         return service.retry(workflow_id, tenant)
     except Exception as exc:
@@ -141,10 +157,23 @@ def retry(workflow_id: str, tenant: str | None = Depends(actor)):
 
 
 @router.post("/runs/{workflow_id}/resume")
-def resume(workflow_id: str, body: ResumeRequest, tenant: str | None = Depends(actor)):
+def resume(workflow_id: str, body: ResumeRequest, tenant: str | None = Depends(actor),
+           service: OrchestrationService = Depends(get_service)):
     try:
         return service.resume(workflow_id, {**body.model_dump(), "authenticated": True}, tenant)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     except Exception as exc:
         _raise_http(exc)
+
+
+@router.get("/events/{event_id}/dispatch")
+def dispatch_status(event_id: str, tenant: str = Depends(actor),
+                    service: OrchestrationService = Depends(get_service)):
+    return service.dispatch_status(event_id, tenant)
+
+
+@router.post("/events/{event_id}/dispatch/retry")
+def retry_dispatch(event_id: str, tenant: str = Depends(actor),
+                   service: OrchestrationService = Depends(get_service)):
+    return service.drain_dispatches(event_id, tenant)

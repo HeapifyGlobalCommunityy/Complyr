@@ -155,7 +155,6 @@ def test_unauthorized_role_and_double_resume_blocked(hitl_service):
 def test_hitl_api_pending_and_resume_endpoints(hitl_service, monkeypatch):
     from types import SimpleNamespace
 
-    monkeypatch.setattr(orchestration_api, "service", hitl_service)
 
     workflow_id = _pause_at_remediation_review(hitl_service, "tenant-a")
 
@@ -165,7 +164,7 @@ def test_hitl_api_pending_and_resume_endpoints(hitl_service, monkeypatch):
     assert auth_exc.value.status_code == 401
 
     tenant = orchestration_api.actor(SimpleNamespace(state=SimpleNamespace(tenant_id="tenant-a")))
-    pending = orchestration_api.pending_reviews(tenant=tenant)
+    pending = orchestration_api.pending_reviews(tenant=tenant, service=hitl_service)
     assert len(pending["reviews"]) == 1
     assert pending["reviews"][0]["workflow_id"] == workflow_id
 
@@ -177,6 +176,7 @@ def test_hitl_api_pending_and_resume_endpoints(hitl_service, monkeypatch):
                 decision="APPROVED", reviewer_id="u9", reviewer_role="GUEST", comments="ok"
             ),
             tenant=tenant,
+            service=hitl_service,
         )
     assert bad_role.value.status_code == 403
 
@@ -187,6 +187,7 @@ def test_hitl_api_pending_and_resume_endpoints(hitl_service, monkeypatch):
             decision="APPROVED", reviewer_id="u2", reviewer_role="CRO", comments="Approved"
         ),
         tenant=tenant,
+        service=hitl_service,
     )
     assert ok["status"] == "PLAN_APPROVED"
 
@@ -198,5 +199,6 @@ def test_hitl_api_pending_and_resume_endpoints(hitl_service, monkeypatch):
                 decision="APPROVED", reviewer_id="u2", reviewer_role="CRO", comments="Again"
             ),
             tenant=tenant,
+            service=hitl_service,
         )
     assert conflict.value.status_code == 409
