@@ -22,6 +22,7 @@ _ALEMBIC_INI = os.path.join(_PROJECT_ROOT, "alembic.ini")
 def init_db():
     """Run Alembic migrations to head (replaces create_all / ad-hoc ALTER TABLE)."""
     from app import models  # noqa: F401
+    from app.atlas import models as atlas_models  # noqa: F401
     from app.obligation_graph import models as obligation_graph_models  # noqa: F401
     from app.semantic_diff import models as semantic_diff_models  # noqa: F401
     from regulatory import orm_models as regulatory_orm_models  # noqa: F401

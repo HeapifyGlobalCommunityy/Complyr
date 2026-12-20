@@ -70,6 +70,22 @@ class RegIngestionJobRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now_utc, onupdate=_now_utc)
 
 
+class RegBackgroundJobRecord(Base):
+    """Durable compliance request queue; lease token fences stale workers."""
+
+    __tablename__ = "reg_background_jobs"
+
+    job_id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(100), index=True)
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    request_json: Mapped[dict] = mapped_column(JSONType)
+    payload_json: Mapped[dict] = mapped_column(JSONType)
+    lease_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now_utc)
+
+
 class RegAuditEventRecord(Base):
     __tablename__ = "reg_audit_events"
 

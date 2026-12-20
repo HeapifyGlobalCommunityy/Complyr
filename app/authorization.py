@@ -51,7 +51,7 @@ def required_scope_for_request(path: str, method: str) -> str | None:
             domain = "remediation"
         elif path == "/v1/compliance" or path.startswith("/v1/compliance/"):
             domain = "applicability"
-        elif path in {"/v1/graph", "/v1/fabric"} or path.startswith("/v1/graph/") or path.startswith("/v1/fabric/"):
+        elif path in {"/v1/graph", "/v1/fabric", "/v1/atlas"} or path.startswith(("/v1/graph/", "/v1/fabric/", "/v1/atlas/")):
             domain = "graph"
         elif path == "/v1/prag" or path.startswith("/v1/prag/"):
             domain = "prag"

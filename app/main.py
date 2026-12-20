@@ -24,8 +24,7 @@ from verifier_agent.verifier.ports import (
 )
 from verifier_agent.verifier.router import router as verifier_router
 from regulatory.app_ingestion_adapter import AppIngestionAdapter
-from regulatory.corpus_adapter import AppCorpusRepo
-from regulatory.job_manager import InMemoryJobManager
+from regulatory.job_manager import PostgresJobManager
 from regulatory.pg_repositories import (
     PostgresAssessmentRepo,
     PostgresAuditRepo,
@@ -34,13 +33,14 @@ from regulatory.pg_repositories import (
     PostgresRegulationRepo,
 )
 from regulatory.router import router as regulatory_router
-from compliance.assessment_generator import LocalRuleAssessmentGenerator
 from compliance.router import router as compliance_router
-from compliance.service import ComplianceService
+from compliance.service import build_production_service
 from app.exports.router import router as exports_router
 from app.kyc.router import router as kyc_router
 from app.vendor.router import router as vendor_router
 from app.console.router import router as console_router
+from app.atlas.router import router as atlas_router
+from app.atlas.service import AtlasService
 from app.obligation_graph.router import fabric_router, graph_router
 from app.prag.router import router as prag_router
 from app.security import security_headers_middleware
@@ -57,27 +57,13 @@ async def lifespan(fastapi_app: FastAPI):
     fastapi_app.state.ingestion_jobs = PostgresJobRepo()
     fastapi_app.state.audit_repo = audits
     fastapi_app.state.ingestion_service = AppIngestionAdapter(regulations)
-    fastapi_app.state.job_manager = InMemoryJobManager()
+    fastapi_app.state.job_manager = PostgresJobManager()
+    fastapi_app.state.atlas_service = AtlasService()
     fastapi_app.state.assessment_repo = PostgresAssessmentRepo()
     profiles = PostgresProfileRepo()
     fastapi_app.state.profile_repo = profiles
 
-    def verifier_factory(tenant_id: str):
-        return VerifierAgent(
-            corpus=AppCorpusRepo(tenant_id, regulations),
-            graph=PostgresTenantGraphRepo(),
-            llm=NemotronLLMClient(),
-            store=PostgresVerificationStore(),
-        )
-
-    fastapi_app.state.compliance_service = ComplianceService(
-        generator=LocalRuleAssessmentGenerator(regulations),
-        verifier_factory=verifier_factory,
-        assessments=fastapi_app.state.assessment_repo,
-        audits=audits,
-        profiles=profiles,
-        claims_enabled=bool(settings.nvidia_api_key and settings.nvidia_api_key != "your_nvidia_api_key_here"),
-    )
+    fastapi_app.state.compliance_service = build_production_service()
     fastapi_app.state.verifier = VerifierAgent(
         corpus=PostgresCorpusRepo(),
         graph=PostgresTenantGraphRepo(),
@@ -170,6 +156,7 @@ app.include_router(exports_router)
 app.include_router(kyc_router)
 app.include_router(vendor_router)
 app.include_router(console_router)
+app.include_router(atlas_router)
 
 
 @app.get("/health")
