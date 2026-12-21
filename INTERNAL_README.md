@@ -1,0 +1,174 @@
+# Complyr — Internal Engineering Documentation
+
+> Internal engineering status, architecture map, PR/phase history, verification matrix, and remaining external-execution checklist. For the public product overview, see [README.md](README.md).
+
+---
+
+## Table of Contents
+
+1. [Project Status Snapshot](#1-project-status-snapshot)
+2. [PR & Implementation History](#2-pr--implementation-history)
+3. [Alembic Migration Chain](#3-alembic-migration-chain)
+4. [RBAC Scope Catalog (18 Domains)](#4-rbac-scope-catalog-18-domains)
+5. [Verified Test Matrix](#5-verified-test-matrix)
+6. [Remaining External Execution Checklist](#6-remaining-external-execution-checklist)
+7. [Known Environment Constraints & Notes](#7-known-environment-constraints--notes)
+8. [Key Internal Commands](#8-key-internal-commands)
+
+---
+
+## 1. Project Status Snapshot
+
+| Area (Spec Reference) | Status | Primary Code Paths |
+|---|---|---|
+| **Multi-Agent Core** (§5.1: 8 agents) | Done | `app/`, `app/semantic_diff/`, `Applicability-Agent/`, `verifier_agent/`, `team3_remediation/`, `orchestration/` |
+| **Unified API, Auth & Scopes** | Done | `app/main.py`, `app/auth_middleware.py`, `app/authorization.py`, `app/auth_cli.py` |
+| **Persistent Regulation API & Export Bundles** | Done | `regulatory/orm_models.py`, `regulatory/pg_repositories.py`, `app/exports/` |
+| **Audit Evidence Vault & Closure** | Done | `app/audit_vault.py`, `team3_remediation/` |
+| **Durable Jobs & Two-Tier Orchestration** | Done | `orchestration/pg_store.py`, `regulatory/job_manager.py` |
+| **Obligation Graph & Compliance Fabric** | Done | `app/obligation_graph/` |
+| **Privacy RAG (PRAG), Dual-Rail & Presidio NER** | Done | `app/prag/` (`redactor.py`, `ner.py`, `policy.py`, `retriever.py`, `dual_rail.py`) |
+| **Expanded Regulatory Corpus** | Done | `app/sources.py`, `scripts/verify_feeds.py` |
+| **OIDC/MFA/JWKS & Alerting/DLQ** | Done | `app/oidc_auth.py`, `app/alerts.py`, `app/alerts_dlq.py` |
+| **KYC / V-CIP / AML & Sanctions Normalizer** | Done | `app/kyc/` (`service.py`, `router.py`, `sanctions_feed.py`) |
+| **Continuous Vendor Risk** | Done | `app/vendor/` |
+| **One-API-Key SDKs & Console UIs** | Done | `sdk/python/`, `sdk/js/`, `app/console/`, `console-spa/` |
+| **Atlas Intake Layer** (§8.1) | Done (Core + Ext) | `app/atlas/` (incl. `extensions.py`) |
+| **Market Standard** (§8.2, `k >= 10`) | Done (Code) | `app/market_standard/` (benchmarking, clause templates, per-segment opt-outs) |
+| **Assurance Portal** (§8.3) | Done (Code) | `app/assurance_portal/` (grants, sampling, exceptions, `controls.py`) |
+| **Sovereign Deployment** (§8.4) | Done (Code) | `app/sovereign/` (`cloud`, `india_vpc`, `byoc`, `hybrid`; Llama 3 / Gemma 2) |
+| **Native Lending Connectors** (§8.5) | Done (Catalog) | `app/connectors/` (18 connectors, allowlist & secret-ref validation) |
+| **90-Day Shadow Run & CRO Scorecard** (§8.6) | Done (Code) | `app/shadow_run/` |
+| **Security, RLS, Observability & IaC** | Done (Code & IaC) | `app/security.py`, `app/rate_limit.py`, `app/metrics.py`, `app/observability.py`, `app/maker_checker.py`, `app/evals/`, `app/secrets_provider.py`, `app/storage_s3.py`, `deploy/`, `.github/workflows/` |
+
+---
+
+## 2. PR & Implementation History
+
+- **Cohort PRs merged into `main` (PRs #1–#14):**
+  - `#1` Ingestion Agent (`app/`)
+  - `#2` Semantic Differentiator (`app/semantic_diff/`)
+  - `#3` Verifier Agent (`verifier_agent/`)
+  - `#4` Remediation & Human Review (`team3_remediation/`)
+  - `#5` Applicability Agent (`Applicability-Agent/` sidecar)
+  - `#6` Two-tier LangGraph Orchestration (`orchestration/`)
+  - `#7` Workflow management & semantic diff updates
+  - `#8` Tenant-bound API-key authentication & scopes
+  - `#9` Regulation & on-demand compliance APIs (`regulatory/`, `compliance/`)
+  - `#10` Audit Evidence Vault & remediation closure (`app/audit_vault.py`)
+  - `#11` Database & business logic persistence
+  - `#12` HITL review workflow (`PAUSED`/role validation, `CHANGES_REQUESTED` loop)
+  - `#13` Closed (superseded by `#14`)
+  - `#14` Atlas intake review, durable background jobs & PostgreSQL orchestration (`b2a77be`)
+- **Post-merge internal phases implemented locally:**
+  - Canonical Obligation Graph & Compliance Fabric (`app/obligation_graph/`)
+  - Privacy RAG (PRAG) & Dual-Rail Reasoning (`app/prag/`)
+  - Security hardening & DevSecOps CI (`app/security.py`, hardened `Dockerfile`/`docker-compose.yml`, `.github/workflows/security.yml`, `.pre-commit-config.yaml`)
+  - Roadmap Phases 1–7: Persistent Regulation API + Exports, Presidio NER, Expanded Corpus, OIDC/MFA & Alerts, KYC/V-CIP/AML, Continuous Vendor Risk, Unified Python/JS SDKs & Console
+  - Production & Cloud Hardening: Integration CI (`.github/workflows/integration.yml`), Rate Limiter (`app/rate_limit.py`), `ner` Docker target, `JWKSClient`, S3 Object Lock adapter, DB roles SQL, Prometheus metrics & Alertmanager, Secrets Manager/Vault adapter, India-region Terraform IaC, `scripts/lock_deps.sh`
+  - Strategic Enterprise Additions (§8.1–8.6) & Industry Controls (DLQ, sanctions normalizer, PostgreSQL RLS `0012`, W3C `traceparent`/JSON logs, backup verification script, maker-checker, AI eval/PII red-team harness, PDF fuzz harness, control matrix)
+  - Remaining spec depth: Market Standard clause library & opt-outs, Assurance Portal sampling & exceptions, upgraded React/TypeScript `console-spa/`
+
+---
+
+## 3. Alembic Migration Chain
+
+Single linear chain (verified unbroken):
+
+1. `0001_initial_schema`
+2. `0002_pipeline_runs_tenant_id`
+3. `0002_api_key_auth`
+4. `0003_api_key_scopes`
+5. `0004_tenant_profile_map`
+6. `0005_audit_vault_and_remediation_closure`
+7. `0006_remediation_actions_and_evidence`
+8. `0007_obligation_graph_and_fabric`
+9. `0008_persistent_regulation_and_exports`
+10. `0009_durable_background_jobs`
+11. `0010_postgres_orchestration`
+12. `0011_atlas_intake`
+13. `0012_postgres_rls_policies` *(PostgreSQL only; safely no-ops on SQLite)*
+
+---
+
+## 4. RBAC Scope Catalog (18 Domains)
+
+All defined in `app/authorization.py` with `:read` and `:write` variants (unclassified routes fail closed with `403`):
+
+`documents`, `ingestion`, `pipeline`, `diff`, `verification`, `remediation`, `orchestration`, `applicability`, `graph` *(covers `/v1/graph/*`, `/v1/fabric/*`, `/v1/atlas/*`)*, `prag`, `exports`, `kyc`, `vendor`, `market_standard`, `assurance`, `sovereign`, `connectors`, `shadow_run`.
+
+Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static shell only), `/metrics` *(only when `METRICS_PUBLIC=true`)*, and OpenAPI docs *(only when `COMPLYR_ENV=development`)*.
+
+---
+
+## 5. Verified Test Matrix
+
+**Host Python (`Python 3.13.3`, SQLite/mocks):**
+- Full host-compatible suite (`300` base + `4` production hardening + `3` cloud/observability + `6` enterprise additions + `6` AI evals/industry controls + `3` remaining spec depth): **`322 passed, 1 skipped, 0 failed`**
+- `Applicability-Agent/tests/`: **`65 passed, 0 failed`**
+- Post-PR #14 verification (`test_atlas.py`, `test_production_hardening.py`, `test_cloud_and_observability.py`, `test_authorization.py`): **`83 passed, 19 skipped`** (`19` Postgres-only parametrized Atlas cases; `5` Atlas tests require Docker-only packages `openpyxl`, `fitz`, `celery`)
+- Python syntax check (`py_compile`): **`75 files OK`**
+- RBAC route-scope check (Phases 1–7 routers): **`38 mounted routes checked, 0 bad`**
+
+**Docker-only test files (run via `.github/workflows/integration.yml` against `postgres:16-alpine` & `redis:7-alpine`):**
+- `app/semantic_diff/test_engine.py`
+- `tests/test_hitl.py`
+- `tests/test_orchestration.py`
+- `tests/test_regulatory_api.py`
+- `tests/test_validation.py`
+- `tests/test_durable_jobs.py`
+- `tests/test_postgres_orchestration.py`
+- `tests/test_atlas_live_worker.py`
+- Full `tests/test_atlas.py` (`openpyxl`, `fitz`, `celery`, Postgres cases)
+
+---
+
+## 6. Remaining External Execution Checklist
+
+- [ ] **Push & confirm GitHub Actions green:** verify `.github/workflows/integration.yml` and `.github/workflows/security.yml` pass on live `postgres:16-alpine` + `redis:7-alpine`.
+- [ ] **Generate hash-pinned lockfile & close CVEs:** run `bash scripts/lock_deps.sh` on a networked machine/CI runner to generate `requirements.lock` and resolve the 60 Dependabot alerts previously reported on `origin/main` (5 critical, 37 high, 18 moderate).
+- [ ] **Provision AWS India infrastructure:** run `terraform init && terraform apply` inside `deploy/terraform/` (`ap-south-1` / `ap-south-2`), populate Secrets Manager/Vault, and run `deploy/postgres/init-roles.sql`.
+- [ ] **Connect live IdP (OIDC + MFA):** configure Keycloak, Auth0, or Microsoft Entra ID and set `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `JWKS_URL`.
+- [ ] **Verify opt-in regulatory feeds:** run `python scripts/verify_feeds.py` on a networked host and enable only working/approved sources in `app/sources.py`.
+- [ ] **Connect live sanctions & priority connectors:** ingest live OpenSanctions/UN/OFAC/UAPA deltas into `app/kyc/sanctions_feed.py` and implement wire-level OAuth/API clients for customer-selected connectors (§8.5).
+- [ ] **Deploy live alerting & backup drills:** mount `/run/secrets/pagerduty_routing_key` and `/run/secrets/slack_webhook_url` for `deploy/observability/alertmanager.yml` and schedule `scripts/backup_and_verify.sh` + quarterly restore drills.
+- [ ] **Independent assurance & legal review:** CERT-In empanelled VAPT/PDF fuzzing, SOC 2 Type II / ISO 27001 certification, and formal Indian compliance-counsel sign-off on all statutory thresholds (RBI, PMLA, DPDP Act 2023, CERT-In 180-day logs).
+
+---
+
+## 7. Known Environment Constraints & Notes
+
+- Windows host Python 3.13.3 does not have `celery`, `psycopg`, `openpyxl`, `fitz` (PyMuPDF), `langgraph-checkpoint-sqlite`, `terraform`, `pip-compile`, or `pip-audit` installed; `docker`, `node`, and `npm` are installed.
+- `app/market_standard/service.py` and `app/assurance_portal/service.py` currently use thread-safe in-memory stores; swap to PostgreSQL tables before multi-replica production deployment.
+- `app/prag/redactor.py` defaults to regex-only; Presidio NER is opt-in via `PRAG_NER_ENABLED=true` and `docker build --target ner`.
+- Always respect git safety: **do not push to `origin` without explicit approval.**
+
+---
+
+## 8. Key Internal Commands
+
+```bash
+# Check working tree & recent commits
+git status -s
+git log -n 10 --oneline
+
+# Run host-compatible enterprise & security suites
+python -m pytest tests/test_enterprise_additions.py tests/test_ai_evals_and_industry_controls.py tests/test_remaining_spec_depth.py tests/test_production_hardening.py tests/test_cloud_and_observability.py tests/test_authorization.py -v
+python -m pytest Applicability-Agent/tests/ -q
+
+# Isolated PR #14 Atlas Docker acceptance
+docker build -t complyr-atlas-complete-validation:local .
+python tests/atlas_docker_acceptance.py
+
+# Dependency locking & CVE audit (networked host / CI)
+bash scripts/lock_deps.sh
+
+# Backup & restore verification
+bash scripts/backup_and_verify.sh
+
+# Opt-in regulatory feed check (networked host)
+python scripts/verify_feeds.py
+
+# React Console SPA local dev
+cd console-spa && npm install && npm run dev
+```
