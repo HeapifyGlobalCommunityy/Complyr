@@ -17,6 +17,11 @@ SCOPE_CATALOG = frozenset({
     "exports:read", "exports:write",
     "kyc:read", "kyc:write",
     "vendor:read", "vendor:write",
+    "market_standard:read", "market_standard:write",
+    "assurance:read", "assurance:write",
+    "sovereign:read", "sovereign:write",
+    "connectors:read", "connectors:write",
+    "shadow_run:read", "shadow_run:write",
 })
 
 DEFAULT_READ_SCOPES = tuple(sorted(scope for scope in SCOPE_CATALOG if scope.endswith(":read")))
@@ -61,6 +66,16 @@ def required_scope_for_request(path: str, method: str) -> str | None:
             domain = "kyc"
         elif path == "/v1/vendors" or path.startswith("/v1/vendors/"):
             domain = "vendor"
+        elif path == "/v1/market-standard" or path.startswith("/v1/market-standard/"):
+            domain = "market_standard"
+        elif path == "/v1/assurance" or path.startswith("/v1/assurance/"):
+            domain = "assurance"
+        elif path == "/v1/sovereign" or path.startswith("/v1/sovereign/"):
+            domain = "sovereign"
+        elif path == "/v1/connectors" or path.startswith("/v1/connectors/"):
+            domain = "connectors"
+        elif path == "/v1/shadow-run" or path.startswith("/v1/shadow-run/"):
+            domain = "shadow_run"
         else:
             return None
     else:

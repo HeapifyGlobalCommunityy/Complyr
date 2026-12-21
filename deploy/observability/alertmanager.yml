@@ -1,0 +1,24 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ["alertname", "severity"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: slack-ops
+  routes:
+    - matchers:
+        - severity = critical
+      receiver: pagerduty-oncall
+
+receivers:
+  - name: pagerduty-oncall
+    pagerduty_configs:
+      - routing_key_file: /run/secrets/pagerduty_routing_key
+        send_resolved: true
+  - name: slack-ops
+    slack_configs:
+      - api_url_file: /run/secrets/slack_webhook_url
+        channel: "#complyr-alerts"
+        send_resolved: true

@@ -39,6 +39,11 @@ from app.exports.router import router as exports_router
 from app.kyc.router import router as kyc_router
 from app.vendor.router import router as vendor_router
 from app.console.router import router as console_router
+from app.market_standard.router import router as market_standard_router
+from app.assurance_portal.router import router as assurance_router
+from app.sovereign.router import router as sovereign_router
+from app.connectors.router import router as connectors_router
+from app.shadow_run.router import router as shadow_run_router
 from app.atlas.router import router as atlas_router
 from app.atlas.service import AtlasService
 from app.obligation_graph.router import fabric_router, graph_router
@@ -170,6 +175,11 @@ app.include_router(exports_router)
 app.include_router(kyc_router)
 app.include_router(vendor_router)
 app.include_router(console_router)
+app.include_router(market_standard_router)
+app.include_router(assurance_router)
+app.include_router(sovereign_router)
+app.include_router(connectors_router)
+app.include_router(shadow_run_router)
 app.include_router(atlas_router)
 
 
