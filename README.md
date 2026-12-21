@@ -97,6 +97,12 @@ All cohort PRs (#1–#12) are merged into `main`. The **Canonical Obligation Gra
 *(See `PRODUCTION_HARDENING_GUIDE.md` for full context and trade-offs.)*
 7. **Run hash-pinning & CVE audit:** Execute `bash scripts/lock_deps.sh` on a networked machine/CI runner to generate `requirements.lock` and resolve the 60 Dependabot alerts previously reported on `origin/main`.
 8. **Run cloud provisioning & connect IdP:** Run `terraform init && terraform apply` in `deploy/terraform/` with AWS credentials to create the live India-region S3 WORM bucket, Secrets Manager entries, and 180-day CERT-In CloudWatch log group, and wire live IdP JWKS credentials (Keycloak/Auth0/Entra).
+9. **Verify Docker/Postgres CI green:** Push the staged production-hardening changes and confirm `.github/workflows/integration.yml` and `.github/workflows/security.yml` pass against live `postgres:16-alpine` and `redis:7-alpine`.
+
+### C. Industry-Standard Readiness & Depth Upgrades
+10. **Console SPA & live external feeds:** Upgrade the `/console` HTML shell to a full frontend (side-by-side diffs, graph visualization, SSO login), test the 8 opt-in regulatory feeds in `app/sources.py` against live HTML/RSS, connect live sanctions/adverse-media lists (e.g., OpenSanctions, UN/OFAC/UAPA), and add alert retry/DLQ escalation routing.
+11. **Database & observability hardening:** Add native PostgreSQL Row-Level Security (RLS) alongside application `tenant_id` filters, OpenTelemetry distributed tracing across FastAPI → Celery → Applicability → LLM, structured JSON logs with SLO/PagerDuty runbooks, and tested PITR backups/restore drills.
+12. **Security, AI evals & legal sign-off:** Enforce maker-checker separation on remediation approvals, run third-party VAPT/PDF fuzzing, formalize SOC 2 Type II / ISO 27001 controls and CERT-In incident playbook, build a golden RBI-circular AI evaluation dataset (precision/recall/citation accuracy + PII leak red-teaming), and obtain formal compliance-counsel sign-off on all statutory thresholds.
 
 ---
 
