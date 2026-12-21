@@ -207,66 +207,20 @@ class AuditVaultService:
             raise ValueError("event_type must be a non-empty string")
 
         normalized_payload = json.loads(canonical_json(payload if payload is not None else {}))
-        payload_sha256 = sha256_hex(canonical_json(normalized_payload))
         session_factory = self._get_session_factory()
 
         for attempt in range(_MAX_SEQ_RETRIES):
             with self._write_lock:
                 with session_factory() as session:
                     try:
-                        _acquire_pg_advisory_lock(session, tenant_id, workflow_id)
-
-                        latest = session.scalar(
-                            select(AuditEvidenceEntry)
-                            .where(
-                                AuditEvidenceEntry.tenant_id == tenant_id,
-                                AuditEvidenceEntry.workflow_id == workflow_id,
-                            )
-                            .order_by(desc(AuditEvidenceEntry.sequence_no))
-                            .limit(1)
+                        result_dict = self.record_event_in_session(
+                            session, tenant_id=tenant_id, workflow_id=workflow_id,
+                            event_type=event_type, payload=normalized_payload,
+                            subject_type=subject_type, subject_id=subject_id,
+                            actor_id=actor_id, actor_role=actor_role,
+                            artifact_ref=artifact_ref, artifact_sha256=artifact_sha256,
+                            flush_pending=False,
                         )
-
-                        next_seq = 1 if latest is None else latest.sequence_no + 1
-                        prev_hash = GENESIS_HASH if latest is None else latest.entry_hash
-                        entry_id = f"AEV-{uuid.uuid4().hex[:16].upper()}"
-                        recorded_at = _utcnow()
-                        entry_hash = compute_entry_hash(
-                            entry_id=entry_id,
-                            tenant_id=tenant_id,
-                            workflow_id=workflow_id,
-                            sequence_no=next_seq,
-                            event_type=event_type,
-                            subject_type=subject_type,
-                            subject_id=subject_id,
-                            actor_id=actor_id,
-                            actor_role=actor_role,
-                            payload_sha256=payload_sha256,
-                            prev_entry_hash=prev_hash,
-                            artifact_ref=artifact_ref,
-                            artifact_sha256=artifact_sha256,
-                            recorded_at=recorded_at,
-                        )
-
-                        entry = AuditEvidenceEntry(
-                            entry_id=entry_id,
-                            tenant_id=tenant_id,
-                            workflow_id=workflow_id,
-                            sequence_no=next_seq,
-                            event_type=event_type,
-                            subject_type=subject_type,
-                            subject_id=subject_id,
-                            actor_id=actor_id,
-                            actor_role=actor_role,
-                            payload_json=normalized_payload,
-                            payload_sha256=payload_sha256,
-                            prev_entry_hash=prev_hash,
-                            entry_hash=entry_hash,
-                            artifact_ref=artifact_ref,
-                            artifact_sha256=artifact_sha256,
-                            recorded_at=recorded_at,
-                        )
-                        result_dict = _entry_to_dict(entry)
-                        session.add(entry)
                         session.commit()
                         return result_dict
                     except IntegrityError as exc:
@@ -275,6 +229,54 @@ class AuditVaultService:
                             raise
 
         raise RuntimeError("Failed to append audit evidence entry after retries")
+
+    def record_event_in_session(
+        self, session: Any, *, tenant_id: str, workflow_id: str, event_type: str,
+        payload: dict[str, Any] | None = None, subject_type: str | None = None,
+        subject_id: str | None = None, actor_id: str | None = None,
+        actor_role: str | None = None, artifact_ref: str | None = None,
+        artifact_sha256: str | None = None,
+        flush_pending: bool = True,
+    ) -> dict[str, Any]:
+        """Append within a caller-owned transaction; never commits or rolls it back.
+
+        PostgreSQL serializes the workflow chain until the surrounding transaction
+        ends. Callers must roll back their full operation on any failure.
+        """
+        _validate_tenant_and_workflow(tenant_id, workflow_id)
+        if not event_type or not str(event_type).strip():
+            raise ValueError("event_type must be a non-empty string")
+        normalized = json.loads(canonical_json(payload if payload is not None else {}))
+        payload_hash = sha256_hex(canonical_json(normalized))
+        _acquire_pg_advisory_lock(session, tenant_id, workflow_id)
+        # Earlier entries in this same batch must be visible even with autoflush=False.
+        if flush_pending:
+            session.flush()
+        latest = session.scalar(select(AuditEvidenceEntry).where(
+            AuditEvidenceEntry.tenant_id == tenant_id, AuditEvidenceEntry.workflow_id == workflow_id,
+        ).order_by(desc(AuditEvidenceEntry.sequence_no)).limit(1))
+        sequence = 1 if latest is None else latest.sequence_no + 1
+        previous = GENESIS_HASH if latest is None else latest.entry_hash
+        entry_id, at = f"AEV-{uuid.uuid4().hex[:16].upper()}", _utcnow()
+        entry_hash = compute_entry_hash(
+            entry_id=entry_id, tenant_id=tenant_id, workflow_id=workflow_id,
+            sequence_no=sequence, event_type=event_type, subject_type=subject_type,
+            subject_id=subject_id, actor_id=actor_id, actor_role=actor_role,
+            payload_sha256=payload_hash, prev_entry_hash=previous,
+            artifact_ref=artifact_ref, artifact_sha256=artifact_sha256, recorded_at=at,
+        )
+        entry = AuditEvidenceEntry(
+            entry_id=entry_id, tenant_id=tenant_id, workflow_id=workflow_id,
+            sequence_no=sequence, event_type=event_type, subject_type=subject_type,
+            subject_id=subject_id, actor_id=actor_id, actor_role=actor_role,
+            payload_json=normalized, payload_sha256=payload_hash, prev_entry_hash=previous,
+            entry_hash=entry_hash, artifact_ref=artifact_ref,
+            artifact_sha256=artifact_sha256, recorded_at=at,
+        )
+        session.add(entry)
+        if flush_pending:
+            session.flush()
+        return _entry_to_dict(entry)
 
     def get_events(
         self,

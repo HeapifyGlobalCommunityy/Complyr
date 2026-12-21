@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import uuid
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -29,13 +30,60 @@ def _normalize_role(role: str) -> str:
     return ROLE_ALIASES.get(cleaned, cleaned)
 
 
+def serialized_workflow(method):
+    @wraps(method)
+    def locked(self, workflow_id, *args, **kwargs):
+        with self.store.execution_lock(workflow_id):
+            return method(self, workflow_id, *args, **kwargs)
+    return locked
+
+
 class OrchestrationService:
-    def __init__(self, data_dir: str | Path | None = None):
-        root = Path(data_dir or os.getenv("ORCHESTRATION_DATA_DIR", "data/orchestration"))
-        root.mkdir(parents=True, exist_ok=True)
-        self.store = WorkflowStore(root / "workflows.sqlite3")
-        self.checkpoint_connection = sqlite3.connect(root / "checkpoints.sqlite3", check_same_thread=False)
-        self.checkpointer = SqliteSaver(self.checkpoint_connection)
+    def __init__(self, data_dir: str | Path | None = None, *, database_url: str | None = None,
+                 backend: str | None = None):
+        self.backend = backend or ("sqlite" if data_dir is not None else os.getenv("ORCHESTRATION_BACKEND", "postgres"))
+        self.pool = None
+        if self.backend == "postgres":
+            from app.config import settings
+            from langgraph.checkpoint.postgres import PostgresSaver
+            from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+            from psycopg.rows import dict_row
+            from psycopg_pool import ConnectionPool
+            from sqlalchemy.engine import make_url
+            from .pg_store import PostgresWorkflowStore
+
+            url = make_url(database_url or settings.database_url)
+            if url.get_backend_name() != "postgresql":
+                raise ValueError("PostgreSQL orchestration requires a PostgreSQL database URL")
+            conninfo = url.set(drivername="postgresql").render_as_string(hide_password=False)
+            self.pool = ConnectionPool(conninfo, min_size=1, max_size=16, timeout=10, open=True,
+                                       kwargs={"autocommit": True, "row_factory": dict_row,
+                                               "prepare_threshold": 0, "connect_timeout": 5})
+            try:
+                self.pool.wait(timeout=10)
+                self.store = PostgresWorkflowStore(self.pool)
+                self.store.list_runs(limit=0)  # Fail at startup if Alembic 0010 was not deployed.
+                self.checkpointer = PostgresSaver(self.pool, serde=JsonPlusSerializer(
+                    allowed_msgpack_modules=[("langgraph.types", "Interrupt")]))
+                # Vendor migrations require autocommit (including concurrent indexes).
+                # Serialize setup across API and worker processes during deployment.
+                with self.pool.connection() as conn:
+                    conn.execute("SELECT pg_advisory_lock(hashtextextended('complyr-checkpoint-setup',0))")
+                    try:
+                        self.checkpointer.setup()
+                    finally:
+                        conn.execute("SELECT pg_advisory_unlock(hashtextextended('complyr-checkpoint-setup',0))")
+            except Exception:
+                self.pool.close()
+                raise  # Never silently fall back to SQLite.
+        elif self.backend == "sqlite":
+            root = Path(data_dir or os.getenv("ORCHESTRATION_DATA_DIR", "data/orchestration"))
+            root.mkdir(parents=True, exist_ok=True)
+            self.store = WorkflowStore(root / "workflows.sqlite3")
+            self.checkpoint_connection = sqlite3.connect(root / "checkpoints.sqlite3", check_same_thread=False)
+            self.checkpointer = SqliteSaver(self.checkpoint_connection)
+        else:
+            raise ValueError("ORCHESTRATION_BACKEND must be postgres or sqlite")
         self.regulatory_graph = build_regulatory_graph(self.checkpointer)
         self.assessment_graph = build_assessment_graph(self.checkpointer)
 
@@ -61,7 +109,7 @@ class OrchestrationService:
             return self.store.get_run(actual)
         if run_async:
             return self.store.get_run(workflow_id)
-        return self._invoke_and_persist(self.regulatory_graph, workflow_id, None, initial)
+        return self._run_created(workflow_id, None)
 
     def start_assessment(
         self,
@@ -84,19 +132,34 @@ class OrchestrationService:
             return self.store.get_run(actual, tenant_id)
         if run_async:
             return self.store.get_run(workflow_id, tenant_id)
-        return self._invoke_and_persist(self.assessment_graph, workflow_id, tenant_id, initial)
+        return self._run_created(workflow_id, tenant_id)
 
+    @serialized_workflow
+    def _run_created(self, workflow_id, tenant_id):
+        return self._execute_pending(workflow_id, tenant_id)
+
+    @serialized_workflow
     def execute_background(self, workflow_id: str, tenant_id: str | None = None):
         """Run a queued RUNNING workflow in a background task without crashing the worker."""
-        run = self.store.get_run(workflow_id, tenant_id)
-        if not run or run["status"] != "RUNNING" or not run.get("initial_state"):
-            return
-        graph = self.assessment_graph if run["graph"] == "assessment" else self.regulatory_graph
         try:
-            self._invoke_and_persist(graph, workflow_id, tenant_id, run["initial_state"])
+            return self._execute_pending(workflow_id, tenant_id)
         except Exception:
             pass
 
+    def _execute_pending(self, workflow_id, tenant_id):
+        run = self.store.get_run(workflow_id, tenant_id)
+        if not run or run["status"] != "RUNNING" or not run.get("initial_state"):
+            return run
+        graph = self.assessment_graph if run["graph"] == "assessment" else self.regulatory_graph
+        thread_id = run.get("checkpoint_thread_id") or workflow_id
+        snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})
+        if snapshot.values:
+            # None continues a saved checkpoint instead of restarting completed agents.
+            return self._invoke_and_persist(graph, workflow_id, run["tenant_id"] or None, None, thread_id=thread_id)
+        return self._invoke_and_persist(graph, workflow_id, run["tenant_id"] or None,
+                                        run["initial_state"], thread_id=thread_id)
+
+    @serialized_workflow
     def retry(self, workflow_id: str, tenant_id: str | None = None):
         """Retry a FAILED workflow using its persisted initial state (new thread checkpoint)."""
         run = self.store.get_run(workflow_id, tenant_id)
@@ -107,12 +170,13 @@ class OrchestrationService:
         initial = run.get("initial_state")
         if not initial:
             raise ValueError("Workflow cannot be retried because initial state was not recorded")
-        self.store.reset_for_retry(workflow_id)
+        retry_config_id = f"{workflow_id}-retry-{uuid.uuid4().hex[:8]}"
+        self.store.reset_for_retry(workflow_id, retry_config_id)
         self.store.append_event(workflow_id, tenant_id, "workflow.retried", {"workflow_id": workflow_id, "at": utcnow()})
         graph = self.assessment_graph if run["graph"] == "assessment" else self.regulatory_graph
-        retry_config_id = f"{workflow_id}-retry-{uuid.uuid4().hex[:8]}"
         return self._invoke_and_persist(graph, workflow_id, run["tenant_id"] or None, initial, thread_id=retry_config_id)
 
+    @serialized_workflow
     def resume(self, workflow_id: str, decision: dict[str, Any], tenant_id: str | None = None):
         approval = ApprovalDecision(**decision)
         if not approval.authenticated:
@@ -135,8 +199,12 @@ class OrchestrationService:
                 )
 
         self.store.save_approval(workflow_id, approval.model_dump(mode="json"))
+        # If the process dies after LangGraph accepts the command, periodic recovery
+        # must inspect that checkpoint rather than accept the same approval again.
+        self.store.update_run(workflow_id, "RUNNING", run.get("result"))
         graph = self.assessment_graph if run["graph"] == "assessment" else self.regulatory_graph
-        return self._invoke_and_persist(graph, workflow_id, run["tenant_id"], Command(resume=approval.model_dump(mode="json")))
+        return self._invoke_and_persist(graph, workflow_id, run["tenant_id"], Command(resume=approval.model_dump(mode="json")),
+                                        thread_id=run.get("checkpoint_thread_id") or workflow_id)
 
     def _invoke_and_persist(
         self,
@@ -149,9 +217,10 @@ class OrchestrationService:
     ) -> dict[str, Any]:
         try:
             result = graph.invoke(payload, {"configurable": {"thread_id": thread_id or workflow_id}})
+            self._persist(workflow_id, tenant_id, result)
             if graph is self.regulatory_graph:
                 self._dispatch_completed_regulatory(result)
-            self._persist(workflow_id, tenant_id, result)
+                self._persist(workflow_id, tenant_id, result)
             return result
         except Exception as exc:
             failure_result = {
@@ -192,6 +261,9 @@ class OrchestrationService:
                     for item in (result.get("__interrupt__") or [])
                 ],
             }
+        if hasattr(self.store, "persist_result"):
+            self.store.persist_result(workflow_id, tenant_id, status, to_store)
+            return
         self.store.update_run(workflow_id, status, to_store)
         for event in result.get("audit", []):
             self.store.append_event(workflow_id, tenant_id, event["event"], event)
@@ -211,8 +283,23 @@ class OrchestrationService:
     def history(self, workflow_id: str, tenant_id: str | None = None): return self.store.history(workflow_id, tenant_id)
 
     def close(self):
-        self.checkpoint_connection.close()
-        self.store.conn.close()
+        if self.pool is not None:
+            self.pool.close()
+        else:
+            self.checkpoint_connection.close()
+            self.store.conn.close()
+
+    def recover_pending(self, limit: int = 50):
+        """Periodic worker recovery; PostgreSQL locks fence live replicas."""
+        recovered = []
+        for run in self.store.list_runs(status="RUNNING", limit=limit):
+            try:
+                self.execute_background(run["workflow_id"], run["tenant_id"] or None)
+                recovered.append(run["workflow_id"])
+            except ValueError:
+                continue  # A live replica still owns this workflow.
+        self.drain_dispatches()
+        return recovered
 
     def dispatch(self, event: dict[str, Any], tenants: list[dict[str, Any]], regulations: dict[str, dict[str, Any]]):
         for profile in tenants:
@@ -229,6 +316,8 @@ class OrchestrationService:
                 if payload.get("regulation") is None:
                     raise KeyError(f"regulation missing for tenant {tenant_id}")
                 result = self.start_assessment(tenant_id, payload["event"], payload["profile"], payload["regulation"])
+                if result.get("status") == "FAILED":
+                    raise ValueError("Assessment failed; repair and retry the workflow before completing dispatch")
                 self.store.complete_dispatch(item["id"], result["workflow_id"])
                 results.append({"tenant_id": tenant_id, "outbox_id": item["id"], "result": result})
             except Exception as exc:

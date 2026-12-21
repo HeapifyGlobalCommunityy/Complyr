@@ -8,6 +8,40 @@ from app.db import SessionLocal
 from app.models import IngestionFailure
 
 
+@celery_app.task(name="app.tasks.run_atlas_intake_task", soft_time_limit=540, time_limit=600)
+def run_atlas_intake_task():
+    from app.atlas.service import AtlasService
+
+    processed = AtlasService().process_one()
+    if processed:
+        celery_app.send_task("app.tasks.run_atlas_intake_task")
+    return {"processed": processed}
+
+
+@celery_app.task(name="app.tasks.recover_orchestration_task", soft_time_limit=540, time_limit=600)
+def recover_orchestration_task():
+    from orchestration.service import OrchestrationService
+
+    service = OrchestrationService()
+    try:
+        return {"recovered": service.recover_pending(limit=1)}
+    finally:
+        service.close()
+
+
+@celery_app.task(name="app.tasks.run_background_check_task")
+def run_background_check_task():
+    """Drain one durable request; Beat also wakes jobs missed during outages."""
+    import asyncio
+    from compliance.service import build_production_service
+    from regulatory.job_manager import PostgresJobManager
+
+    processed = asyncio.run(PostgresJobManager().run_one(build_production_service()))
+    if processed:
+        celery_app.send_task("app.tasks.run_background_check_task")
+    return {"processed": processed}
+
+
 @celery_app.task(name="app.tasks.crawl_rbi_task", autoretry_for=(Exception,), retry_backoff=True, retry_kwargs={"max_retries": 3})
 def crawl_rbi_task():
     return crawl_rbi()

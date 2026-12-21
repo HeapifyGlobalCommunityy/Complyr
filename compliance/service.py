@@ -38,7 +38,14 @@ class ComplianceService:
         self.profiles = profiles
         self.claims_enabled = claims_enabled
 
-    async def check(self, tenant_id: str, request: ComplianceCheckRequest) -> ComplianceCheckResponse:
+    async def check(self, tenant_id: str, request: ComplianceCheckRequest, *,
+                    check_id: str | None = None) -> ComplianceCheckResponse:
+        if check_id:
+            stored = self.assessments.get(tenant_id, check_id)
+            if stored is not None:
+                if stored.get("request_sha256") != canonical_hash(request.model_dump(mode="json")):
+                    raise ValueError("Result identity already belongs to a different request")
+                return ComplianceCheckResponse.model_validate(stored)
         started = time.perf_counter()
         request_json = request.model_dump(mode="json")
         request_hash = canonical_hash(request_json)
@@ -107,7 +114,7 @@ class ComplianceService:
             sha256=verified.sha256 or canonical_hash({"failed_checks": verified.failed_checks}),
         )
         result = ComplianceCheckResponse(
-            check_id=f"check_{uuid.uuid4().hex[:12]}",
+            check_id=check_id or f"check_{uuid.uuid4().hex[:12]}",
             status=status,
             confidence=verified.confidence if is_verified else 0.0,
             impacted_obligations=impacts,
@@ -148,3 +155,29 @@ class ComplianceService:
                      "time_to_first_impact_ms": first_impact_ms},
         ))
         return result
+
+
+def build_production_service():
+    """Shared real dependencies for API and Celery; no test or model substitutes."""
+    from app.config import settings
+    from compliance.assessment_generator import LocalRuleAssessmentGenerator
+    from regulatory.corpus_adapter import AppCorpusRepo
+    from regulatory.pg_repositories import (
+        PostgresAssessmentRepo, PostgresAuditRepo, PostgresProfileRepo, PostgresRegulationRepo,
+    )
+    from verifier_agent.verifier.ports import (
+        NemotronLLMClient, PostgresTenantGraphRepo, PostgresVerificationStore,
+    )
+
+    regulations = PostgresRegulationRepo()
+
+    def verifier_factory(tenant_id):
+        return VerifierAgent(corpus=AppCorpusRepo(tenant_id, regulations),
+                             graph=PostgresTenantGraphRepo(), llm=NemotronLLMClient(),
+                             store=PostgresVerificationStore())
+
+    return ComplianceService(
+        generator=LocalRuleAssessmentGenerator(regulations), verifier_factory=verifier_factory,
+        assessments=PostgresAssessmentRepo(), audits=PostgresAuditRepo(), profiles=PostgresProfileRepo(),
+        claims_enabled=bool(settings.nvidia_api_key and settings.nvidia_api_key != "your_nvidia_api_key_here"),
+    )

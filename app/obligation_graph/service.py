@@ -87,6 +87,7 @@ def create_or_update_node(
     payload: NodeCreate,
     *,
     canonical: bool = False,
+    commit: bool = True,
 ) -> GraphNode:
     owner_tenant = CANONICAL_TENANT_ID if canonical else tenant_id
     if not owner_tenant or not owner_tenant.strip():
@@ -121,7 +122,7 @@ def create_or_update_node(
         existing.requires_human_review = payload.requires_human_review or payload.confidence < 0.80
         existing.attributes = dict(payload.attributes)
         existing.updated_at = _now_utc()
-        session.commit()
+        session.commit() if commit else session.flush()
         session.refresh(existing)
         return existing
 
@@ -148,7 +149,7 @@ def create_or_update_node(
         updated_at=_now_utc(),
     )
     session.add(node)
-    session.commit()
+    session.commit() if commit else session.flush()
     session.refresh(node)
     return node
 
@@ -177,7 +178,7 @@ def list_nodes(
     return list(session.scalars(stmt.order_by(GraphNode.created_at.desc()).limit(limit)).all())
 
 
-def link_nodes(session: Session, tenant_id: str, payload: EdgeCreate) -> GraphEdge:
+def link_nodes(session: Session, tenant_id: str, payload: EdgeCreate, *, commit: bool = True) -> GraphEdge:
     """Create a directed tenant-scoped edge between two visible nodes."""
     src = get_node(session, tenant_id, payload.from_node_id)
     dst = get_node(session, tenant_id, payload.to_node_id)
@@ -200,7 +201,7 @@ def link_nodes(session: Session, tenant_id: str, payload: EdgeCreate) -> GraphEd
         existing.confidence = payload.confidence
         existing.rationale = payload.rationale
         existing.metadata_json = dict(payload.metadata_json)
-        session.commit()
+        session.commit() if commit else session.flush()
         session.refresh(existing)
         return existing
 
@@ -216,7 +217,7 @@ def link_nodes(session: Session, tenant_id: str, payload: EdgeCreate) -> GraphEd
         created_at=_now_utc(),
     )
     session.add(edge)
-    session.commit()
+    session.commit() if commit else session.flush()
     session.refresh(edge)
     return edge
 

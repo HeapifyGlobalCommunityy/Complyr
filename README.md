@@ -1,5 +1,22 @@
 # Complyr — The Compliance Operating System for Indian NBFCs
 
+## Atlas intake and durable workflow update (20 December 2026)
+
+- Atlas now supports document intake, background parsing, visible confidence flags, human mapping review, tenant-scoped graph updates and verifiable intake evidence packs.
+- Compliance jobs and LangGraph workflow/checkpoint/outbox state use PostgreSQL, with Celery processing and recovery. SQLite remains an explicit single-instance development option.
+- Fixed unified API startup and Docker worker imports. Migrations now extend through `0011_atlas_intake`; normal API startup applies them.
+- Validation: 465 tests passed, 3 skipped; separate real API/Redis/Celery/PostgreSQL Atlas acceptance passed. This uses synthetic intake data, not a live regulatory end-to-end certification. Browser visual validation is still pending.
+- Still required: approved semantic/vision extraction, external connectors and verified reviewer identity/RBAC. Intake approval is not regulatory verification or remediation closure.
+
+Reproduce the isolated acceptance test (requires Docker and project test dependencies):
+
+```sh
+docker build -t complyr-atlas-complete-validation:local .
+python tests/atlas_docker_acceptance.py
+```
+
+The harness uses a disposable loopback-only deployment and removes only its labeled test resources. Existing Compose services are not replaced.
+
 Complyr is an AI-native, API-first **Regulatory Change to Control** platform for Indian Non-Banking Financial Companies (NBFCs). It continuously ingests Reserve Bank of India (RBI) circulars, Master Directions, and notifications (plus opt-in PMLA/FIU-IND, DPDP/MeitY, FATF, MCA, and SEBI feeds), detects semantic changes in regulatory obligations, determines NBFC-specific applicability and operational impact, verifies every claim against cited source spans ("grounded or silent"), maps obligations across a living compliance fabric, protects customer data via Privacy RAG (PRAG), and produces executable, human-approved remediation plans backed by a tamper-evident Audit Evidence Vault and one-click PDF/ZIP export bundles.
 
 All cohort PRs (#1–#12) are merged into `main`. The **Canonical Obligation Graph & Compliance Fabric**, **Privacy RAG (PRAG) & Dual-Rail Reasoning**, **Security Hardening & DevSecOps CI**, and **Phases 1–7 of the platform roadmap** (Persistent Regulation API & Exports, Presidio NER Redaction, Expanded Corpus, OIDC/MFA & Slack/Teams Alerts, KYC/V-CIP/AML, Continuous Vendor Risk, and Unified Python/JS SDK + Responsive Console UI) are implemented and verified locally.

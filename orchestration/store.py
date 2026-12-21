@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,12 @@ class WorkflowStore:
             self.conn.execute("ALTER TABLE runs ADD COLUMN initial_json TEXT")
         except sqlite3.OperationalError:
             pass
+        if "checkpoint_thread_id" not in {row[1] for row in self.conn.execute("PRAGMA table_info(runs)")}:
+            self.conn.execute("ALTER TABLE runs ADD COLUMN checkpoint_thread_id TEXT")
         self.conn.commit()
+
+    def execution_lock(self, workflow_id):
+        return nullcontext()  # SQLite remains a single-instance development backend.
 
     def create_run(self, workflow_id: str, graph: str, tenant_id: str | None,
                    idempotency_key: str, status: str = "RUNNING",
@@ -69,10 +75,10 @@ class WorkflowStore:
                 (graph, tenant_key, idempotency_key)).fetchone()
             return row["workflow_id"], False
 
-    def reset_for_retry(self, workflow_id: str):
+    def reset_for_retry(self, workflow_id: str, thread_id: str | None = None):
         self.conn.execute(
-            "UPDATE runs SET status='RUNNING', updated_at=? WHERE workflow_id=?",
-            (utcnow(), workflow_id),
+            "UPDATE runs SET status='RUNNING', checkpoint_thread_id=COALESCE(?,checkpoint_thread_id), updated_at=? WHERE workflow_id=?",
+            (thread_id, utcnow(), workflow_id),
         )
         self.conn.commit()
 
