@@ -147,3 +147,67 @@ def build_oidc_principal(
         mfa_verified=mfa_verified,
         amr=amr,
     )
+
+
+class JWKSClient:
+    """Minimal TTL-cached JWKS fetcher for Keycloak / Auth0 / Entra ID / Google."""
+
+    def __init__(self, jwks_url: str, *, ttl_seconds: int = 3600, timeout: float = 5.0, transport=None) -> None:
+        if not jwks_url or not jwks_url.startswith("https://"):
+            raise ValueError("jwks_url must use https://")
+        self.jwks_url = jwks_url
+        self.ttl_seconds = ttl_seconds
+        self.timeout = timeout
+        self._transport = transport
+        self._cached_jwks: dict[str, Any] | None = None
+        self._expires_at: float = 0.0
+
+    def get_jwks(self, *, force_refresh: bool = False) -> dict[str, Any]:
+        now = time.time()
+        if not force_refresh and self._cached_jwks is not None and now < self._expires_at:
+            return self._cached_jwks
+        import httpx
+
+        with httpx.Client(timeout=self.timeout, transport=self._transport) as client:
+            resp = client.get(self.jwks_url)
+            resp.raise_for_status()
+            data = resp.json()
+        if not isinstance(data, dict) or not isinstance(data.get("keys"), list):
+            raise OIDCAuthError("Invalid JWKS payload from identity provider")
+        self._cached_jwks = data
+        self._expires_at = now + self.ttl_seconds
+        return data
+
+
+def verify_oidc_jwt(
+    token: str,
+    config: OIDCConfig,
+    jwks_client: JWKSClient,
+    *,
+    algorithms: tuple[str, ...] = ("RS256", "ES256"),
+) -> OIDCPrincipal:
+    """Verify a raw JWT against the IdP JWKS and validate tenant + MFA claims.
+
+    Requires optional ``authlib`` package (not required for API-key-only deployments).
+    """
+    if not token or not token.strip():
+        raise OIDCAuthError("Missing OIDC bearer token")
+    try:
+        from authlib.jose import jwt as jose_jwt
+    except ImportError as exc:  # pragma: no cover - optional dependency
+        raise RuntimeError(
+            "OIDC JWT signature verification requires 'authlib'. Install it when enabling live SSO."
+        ) from exc
+
+    jwks = jwks_client.get_jwks()
+    try:
+        claims = jose_jwt.decode(token.strip(), jwks)
+        alg = (getattr(claims, "header", None) or {}).get("alg")
+        if alg not in algorithms:
+            raise OIDCAuthError(f"Unsupported JWT signing algorithm: {alg}")
+        claims.validate()
+    except OIDCAuthError:
+        raise
+    except Exception as exc:
+        raise OIDCAuthError(f"OIDC JWT verification failed: {exc}") from exc
+    return build_oidc_principal(dict(claims), config)

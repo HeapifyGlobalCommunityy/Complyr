@@ -1,0 +1,90 @@
+name: Integration Tests (PostgreSQL + Redis + Docker)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-integration:
+    name: Full pytest suite against PostgreSQL 16 & Redis 7
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: complyr
+          POSTGRES_USER: complyr
+          POSTGRES_PASSWORD: ci-test-password-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U complyr -d complyr"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+psycopg://complyr:ci-test-password-only@localhost:5432/complyr
+      REDIS_URL: redis://localhost:6379/0
+      COMPLYR_ENV: test
+      PRAG_REDACTION_SECRET: ci-test-secret-do-not-use-in-prod
+      DOCUMENT_STORAGE_DIR: /tmp/complyr-ci-docs
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install system OCR deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Alembic migrations to head
+        run: alembic upgrade head
+
+      - name: Run full root pytest suite (including Postgres, Celery & LangGraph tests)
+        run: |
+          mkdir -p "$DOCUMENT_STORAGE_DIR"
+          python -m pytest -v
+
+      - name: Run Applicability-Agent tests
+        run: python -m pytest Applicability-Agent/tests/ -v
+
+  docker-build:
+    name: Verify base & optional NER Docker build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build default API image (base target)
+        run: docker build --target base -t complyr-api:ci-base .

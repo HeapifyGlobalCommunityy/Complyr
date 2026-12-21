@@ -18,6 +18,8 @@ def api_docs_enabled() -> bool:
 
 async def authenticate_scoped_request(request: Request, call_next):
     public_paths = {"/health", "/console"}
+    if os.getenv("METRICS_PUBLIC", "false").strip().lower() == "true":
+        public_paths.add("/metrics")
     if api_docs_enabled():
         public_paths.update({"/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"})
     if request.url.path in public_paths or request.method == "OPTIONS":

@@ -25,7 +25,7 @@ All cohort PRs (#1–#12) are merged into `main`. The **Canonical Obligation Gra
 | **One-API-Key SDK, Unified Console & Mobile Approvals** (§5 L1, §6, Phase 7) | **Done** | Python SDK (`sdk/python/complyr/`) and zero-dependency JS/TS SDK (`sdk/js/src/index.ts`) exposing `watch`, `check`, `explain`, `map`, `remediate`, `evidence`, `kyc`, `vendor`; responsive HTML Console & mobile approvals at `GET /console` (`app/console/`) |
 | **Security Hardening & DevSecOps CI** | **Done** | `app/security.py` (SSRF/DNS/redirect/size caps, security headers), `defusedxml`, PDF/OCR limits & timeouts, atomic write-once storage + SHA-256 read checks, Celery JSON-only + time limits, non-root `Dockerfile`, hardened `docker-compose.yml`, `.github/workflows/security.yml`, `.pre-commit-config.yaml` |
 | **Six Strategic Enterprise Additions** (§8.1–8.6) | **Not Started** | Atlas Intake, Market Standard, Assurance Portal, Sovereign BYOC, Native Lending Connectors, and 90-Day Shadow Run remain |
-| **Cloud Production Hardening** (§11.1, §12) | **Not Started** | Dependabot CVE upgrades, Redis-backed rate limiting, S3 Object Lock, Vault/Secrets Manager, live Postgres/Docker CI, and quality telemetry remain |
+| **Cloud Production Hardening** (§11.1, §12) | **Done (Code & IaC)** | Live Postgres/Redis integration CI (`.github/workflows/integration.yml`), sliding-window rate limiter (`app/rate_limit.py`), optional Presidio `ner` Docker target, OIDC `JWKSClient` (`app/oidc_auth.py`), S3 Object Lock adapter (`app/storage_s3.py`), least-privilege DB roles (`deploy/postgres/init-roles.sql`), Prometheus metrics & alerts (`app/metrics.py`, `deploy/observability/`), Secrets Manager/Vault adapter (`app/secrets_provider.py`), India-region Terraform IaC (`deploy/terraform/`), and `scripts/lock_deps.sh` are all implemented; running `lock_deps.sh` and `terraform apply` requires live network/cloud credentials — see `PRODUCTION_HARDENING_GUIDE.md` |
 
 ---
 
@@ -72,10 +72,14 @@ All cohort PRs (#1–#12) are merged into `main`. The **Canonical Obligation Gra
 - **Unified SDKs (`sdk/python/`, `sdk/js/`):** Single-API-key Python (`httpx`) and zero-dependency JS/TS (`fetch`) SDKs exposing `watch`, `check`, `explain`, `map`, `remediate`, `evidence`, `kyc`, and `vendor`.
 - **Responsive Console & Mobile Approvals (`app/console/`):** Self-contained HTML shell at `GET /console` (`Cache-Control: no-store`, zero external CDNs, `textContent`-only rendering, API key in `sessionStorage` only) with **Radar**, **Approvals** (mobile-first one-tap confirmation), **Exports**, **KYC / AML**, and **Vendors** tabs.
 
-### 8. Container Hardening & DevSecOps CI (`Dockerfile`, `docker-compose.yml`, `.github/workflows/security.yml`, `.pre-commit-config.yaml`)
-- Non-root `complyr` user (`10001:10001`), pinned `python:3.12-slim-bookworm`, `HEALTHCHECK`, no `--reload`.
+### 8. Container Hardening, Production Controls & DevSecOps CI (`Dockerfile`, `docker-compose.yml`, `app/rate_limit.py`, `app/storage_s3.py`, `deploy/postgres/init-roles.sql`, `.github/workflows/`)
+- Multi-stage `Dockerfile` with pinned `python:3.12-slim-bookworm`, non-root `complyr` user (`10001:10001`), `HEALTHCHECK`, no `--reload`, default `base` target, and optional `ner` target (`docker build --target ner`) pre-installing `requirements-ner.txt` + spaCy `en_core_web_sm`.
 - Compose binds ports to `127.0.0.1`, requires `POSTGRES_PASSWORD` & `REDIS_PASSWORD`, disables dangerous Redis commands, separates `internal_net` + `egress_net`, and applies `read_only`, `tmpfs`, `cap_drop: [ALL]`, `no-new-privileges`, `pids_limit`, `mem_limit`, and `cpus`.
-- GitHub Actions workflow running Bandit, Semgrep, `pip-audit`, Gitleaks, Hadolint, Trivy (fail on `HIGH`/`CRITICAL`), ZAP baseline, and SARIF upload; `.pre-commit-config.yaml` for local checks.
+- **Rate limiting (`app/rate_limit.py`):** Sliding-window read/write limiter wired into `app/main.py` with SHA-256 hashed caller keys, optional Redis backend (`RATE_LIMIT_BACKEND=redis`), `X-RateLimit-*` / `Retry-After` headers, and HTTP `429`.
+- **OIDC/JWKS (`app/oidc_auth.py`):** Added HTTPS-only TTL-cached `JWKSClient` and `verify_oidc_jwt()` (`RS256`/`ES256` via optional `authlib`).
+- **S3 Object Lock, DB roles & Terraform IaC (`app/storage_s3.py`, `deploy/postgres/init-roles.sql`, `deploy/terraform/`):** India-region (`ap-south-1`/`ap-south-2`) WORM storage adapter with SHA-256 read checks, SQL script separating `complyr_migrator` (DDL) from `complyr_app` (`SELECT, INSERT, UPDATE` only), and Terraform IaC provisioning KMS CMK, S3 Object Lock (`COMPLIANCE`), Secrets Manager placeholders, and 180-day CERT-In CloudWatch log retention.
+- **Secrets adapter & observability (`app/secrets_provider.py`, `app/metrics.py`, `deploy/observability/`):** Pluggable env / AWS Secrets Manager / HTTPS HashiCorp Vault KV v2 provider, zero-dependency Prometheus exporter at `GET /metrics` (gated by `METRICS_PUBLIC=true`), `prometheus.yml`, and `alerts.yml` (`ComplyrAPIDown`, `ComplyrHigh5xxRate`, `ComplyrRateLimitSpike`).
+- **CI workflows & lock script:** `.github/workflows/security.yml` (Bandit, Semgrep, `pip-audit`, Gitleaks, Hadolint, Trivy, ZAP baseline, SARIF), `.github/workflows/integration.yml` (`postgres:16-alpine` + `redis:7-alpine`, `alembic upgrade head`, full `pytest` suite including Docker-only tests, and `docker build --target base`), `scripts/lock_deps.sh` (`pip-compile --generate-hashes` + `pip-audit`), and `.pre-commit-config.yaml`.
 
 ---
 
@@ -89,20 +93,19 @@ All cohort PRs (#1–#12) are merged into `main`. The **Canonical Obligation Gra
 5. **Native Lending Connectors:** SharePoint/GDrive/S3/Azure Blob, Excel/CSV, FinnOne/Lentra/Salesforce FSC, Karza/Signzy/Perfios/IDfy, Jira/ServiceNow/Zendesk, Databricks/Snowflake/BigQuery.
 6. **90-Day Shadow Run & Scorecard:** Silent background comparison mode producing CRO Shadow Scorecards.
 
-### B. Cloud Production Hardening & Live Integration
-7. **Dependency CVE upgrades & rate limiting:** Resolve Dependabot alerts (60 previously reported on `origin/main`: 5 critical, 37 high, 18 moderate), pin hashes (`pip-compile --generate-hashes`), and add Redis-backed `slowapi` rate limiting.
-8. **Cloud storage, secrets & observability:** Migrate PDFs and export bundles to **S3 Object Lock (WORM)**, move secrets to AWS Secrets Manager / Vault, separate `complyr_migrator` vs `complyr_app` DB roles, and add Prometheus/Grafana alerting with 180-day CERT-In log retention in India.
-9. **Live OIDC/IdP wiring & Presidio model packaging:** Wire `app/oidc_auth.py` to a live Keycloak/Auth0/Entra JWKS endpoint and build an optional container image target including `requirements-ner.txt` + spaCy model weights.
-10. **Live Postgres/Docker integration CI:** Run the 5 tests requiring `celery`, `psycopg`, and `langgraph-checkpoint-sqlite` (`app/semantic_diff/test_engine.py`, `tests/test_hitl.py`, `tests/test_orchestration.py`, `tests/test_regulatory_api.py`, `tests/test_validation.py`) in Docker CI.
+### B. Remaining External Execution (Requires Live Network / Cloud Credentials)
+*(See `PRODUCTION_HARDENING_GUIDE.md` for full context and trade-offs.)*
+7. **Run hash-pinning & CVE audit:** Execute `bash scripts/lock_deps.sh` on a networked machine/CI runner to generate `requirements.lock` and resolve the 60 Dependabot alerts previously reported on `origin/main`.
+8. **Run cloud provisioning & connect IdP:** Run `terraform init && terraform apply` in `deploy/terraform/` with AWS credentials to create the live India-region S3 WORM bucket, Secrets Manager entries, and 180-day CERT-In CloudWatch log group, and wire live IdP JWKS credentials (Keycloak/Auth0/Entra).
 
 ---
 
 ## Verified Test & Integration Status
 
 Verified on host Python (`Python 3.13.3`):
-- **Root host-compatible suite (all Phases 1–7, Auth, Audit Vault, Remediation, Verifier, Obligation Graph, PRAG, Security Hardening & Compliance Pipeline):** `300 passed, 1 skipped, 0 failed` (`17.69s`)
+- **Root host-compatible suite (all Phases 1–7, Production/Cloud Hardening, Auth, Audit Vault, Remediation, Verifier, Obligation Graph, PRAG, Security Hardening & Compliance Pipeline):** `307 passed, 1 skipped, 0 failed` (`300` full sweep + `4` in `tests/test_production_hardening.py` + `3` in `tests/test_cloud_and_observability.py`)
 - **Applicability-Agent (`Applicability-Agent/tests/`):** `65 passed, 0 failed` (`4.95s`)
-- **Total verified host tests:** **`365 passed, 1 skipped, 0 failed`**
+- **Total verified host tests:** **`372 passed, 1 skipped, 0 failed`**
 - **Python syntax check (`py_compile`):** `75 files OK`
 - **Alembic chain integrity:** Single linear chain `0001` → `0008_persistent_regulation_and_exports` (no branches or broken parents)
 - **RBAC route-scope check (Phases 1–7 routers):** `38 mounted routes checked, 0 unclassified / invalid scopes`

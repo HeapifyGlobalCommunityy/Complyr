@@ -44,6 +44,10 @@ from app.console.router import router as console_router
 from app.obligation_graph.router import fabric_router, graph_router
 from app.prag.router import router as prag_router
 from app.security import security_headers_middleware
+from app.rate_limit import build_default_limiter, rate_limit_middleware
+from app.metrics import metrics_middleware, metrics_response
+
+_RATE_LIMITER = build_default_limiter()
 
 
 @asynccontextmanager
@@ -107,6 +111,16 @@ app = FastAPI(
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     return await security_headers_middleware(request, call_next)
+
+
+@app.middleware("http")
+async def prometheus_metrics(request: Request, call_next):
+    return await metrics_middleware(request, call_next)
+
+
+@app.middleware("http")
+async def rate_limiting(request: Request, call_next):
+    return await rate_limit_middleware(request, call_next, limiter=_RATE_LIMITER)
 
 
 @app.middleware("http")
@@ -175,6 +189,11 @@ app.include_router(console_router)
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    return metrics_response()
 
 
 @app.get("/v1/regulations/sources", tags=["Regulations"])

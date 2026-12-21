@@ -1,0 +1,28 @@
+groups:
+  - name: complyr_api_alerts
+    rules:
+      - alert: ComplyrAPIDown
+        expr: up{job="complyr-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Complyr API is unreachable"
+
+      - alert: ComplyrHigh5xxRate
+        expr: |
+          sum(rate(complyr_http_requests_total{status=~"5.."}[5m]))
+          / clamp_min(sum(rate(complyr_http_requests_total[5m])), 0.001) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Complyr API 5xx error rate exceeds 5%"
+
+      - alert: ComplyrRateLimitSpike
+        expr: sum(rate(complyr_http_requests_total{status="429"}[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated HTTP 429 rate-limit responses detected"
