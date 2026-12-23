@@ -60,19 +60,21 @@ def safe_fetch(
     client: httpx.Client,
     url: str,
     *,
+    allowed_domains: tuple[str, ...] | frozenset[str] | None = None,
     max_bytes: int = MAX_PDF_BYTES,
     max_redirects: int = 3,
     resolve_dns: bool = True,
 ) -> tuple[bytes, httpx.Headers]:
-    """Fetch an allowlisted RBI URL with per-hop SSRF validation and hard streaming size cap."""
-    current = validate_rbi_url(url, resolve_dns=resolve_dns)
+    """Fetch an allowlisted source URL with per-hop SSRF validation and hard streaming size cap."""
+    domains = allowed_domains if allowed_domains is not None else ALLOWED_RBI_DOMAINS
+    current = validate_source_url(url, allowed_domains=domains, resolve_dns=resolve_dns)
     for _ in range(max_redirects + 1):
         with client.stream("GET", current, follow_redirects=False) as response:
             if response.is_redirect:
                 location = response.headers.get("location")
                 if not location:
                     raise ValueError("Redirect response missing Location header")
-                current = validate_rbi_url(str(response.url.join(location)), resolve_dns=resolve_dns)
+                current = validate_source_url(str(response.url.join(location)), allowed_domains=domains, resolve_dns=resolve_dns)
                 continue
             response.raise_for_status()
             chunks: list[bytes] = []
