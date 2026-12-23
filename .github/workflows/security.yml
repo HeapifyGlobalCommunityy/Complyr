@@ -64,9 +64,12 @@ jobs:
           failure-threshold: warning
 
       - name: Build Docker image
+        run: docker build --target base -t complyr-api:${{ github.sha }} .
+
+      - name: Trivy image scan (table summary)
         run: |
-          docker build --target base -t complyr-api:${{ github.sha }} .
-          docker run --rm --entrypoint sh complyr-api:${{ github.sha }} -c "find / -iname '*setuptools*' 2>/dev/null || true"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \
+            --severity CRITICAL,HIGH --ignore-unfixed --no-progress complyr-api:${{ github.sha }} || true
 
       - name: Trivy image scan (fail on HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
