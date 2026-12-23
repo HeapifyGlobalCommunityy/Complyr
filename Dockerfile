@@ -18,7 +18,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 # hadolint ignore=DL3013
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
-    && pip install --no-cache-dir -r requirements.txt
+    && pip install --no-cache-dir -r requirements.txt \
+    && rm -rf /usr/local/lib/python3.12/site-packages/setuptools-70.3.0* /usr/local/lib/python3.12/ensurepip/_bundled/setuptools-70.3.0*
 COPY --chown=complyr:complyr alembic.ini .
 COPY --chown=complyr:complyr alembic ./alembic
 COPY --chown=complyr:complyr app ./app
