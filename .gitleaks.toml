@@ -1,0 +1,12 @@
+title = "Complyr Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Confirmed false positives (placeholder env template and synthetic unit-test fixtures)"
+paths = [
+  '''^\.env\.example$''',
+  '''^tests/test_enterprise_additions\.py$''',
+  '''^team3_remediation/test_remediation\.py$''',
+]
