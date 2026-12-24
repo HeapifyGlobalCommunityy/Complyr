@@ -249,8 +249,10 @@ class RemediationAdapter:
         profile: dict[str, Any],
         event: dict[str, Any],
         *,
+        confidence: float,
         feedback: str | None = None,
     ) -> dict[str, Any]:
+        """confidence: the Applicability agent's confidence_score, the only real score in this workflow."""
         try:
             from team3_remediation.remediation_agent import RemediationAgent
             from team3_remediation.schemas import ImpactAssessmentInput
@@ -261,7 +263,7 @@ class RemediationAdapter:
                 citations=event.get("citations", [first["supporting_clause_id"]]), nbfc_layer=profile.get("layer") or "UNKNOWN",
                 impacted_product=(profile.get("products_offered") or ["unspecified"])[0], impacted_journey="unspecified",
                 impacted_components=[first["business_area"]], gap_description=first["explanation"],
-                risk_severity=first["severity"], verification_confidence=1.0)
+                risk_severity=first["severity"], verification_confidence=confidence)
             result = RemediationAgent().generate_remediation_plan(payload)
             if feedback:
                 for ticket in result.tickets:
