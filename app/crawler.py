@@ -1,10 +1,7 @@
 import hashlib
 import logging
 import time
-try:
-    from defusedxml import ElementTree as ET
-except ImportError:  # pragma: no cover - fallback warns when defusedxml isn't installed
-    import xml.etree.ElementTree as ET
+from defusedxml import ElementTree as ET
 from dataclasses import dataclass
 from datetime import date
 from urllib.parse import urljoin, urlparse

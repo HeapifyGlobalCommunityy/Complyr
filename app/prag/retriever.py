@@ -103,7 +103,7 @@ class SegregatedRetriever:
     ):
         self._reg = regulatory_source
         self._tenant = tenant_source
-        self._redactor = redactor or PIIRedactor()
+        self._redactor = redactor or PIIRedactor.from_env()
 
     def retrieve(
         self,

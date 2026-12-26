@@ -138,8 +138,8 @@ class OpenAICompatibleVerifierLLM:
         self.base_url = os.getenv("VERIFIER_BASE_URL") or os.getenv(
             "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"
         )
-        self.model_name = os.getenv("VERIFIER_MODEL", "meta/llama-3.3-70b-instruct")
-        generator_model = os.getenv("NEMOTRON_MODEL", "nvidia/llama-3.1-nemotron-70b-instruct")
+        self.model_name = os.getenv("VERIFIER_MODEL", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
+        generator_model = os.getenv("NEMOTRON_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
         if not self.api_key or self.api_key == "your_nvidia_api_key_here":
             raise RuntimeError("VERIFIER_API_KEY (or NVIDIA_API_KEY) is required for claim verification")
         if self.model_name == generator_model:

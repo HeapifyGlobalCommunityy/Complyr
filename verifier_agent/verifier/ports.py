@@ -238,28 +238,74 @@ class NemotronLLMClient:
         api_key: str | None = None,
         base_url: str | None = None,
         model_name: str | None = None,
+        *,
+        generator_model: str | None = None,
+        enforce_separation: bool = True,
     ):
         from app.config import settings
 
-        self.api_key = api_key if api_key is not None else settings.nvidia_api_key
-        self.base_url = base_url if base_url is not None else settings.nvidia_base_url
-        self.model_name = model_name if model_name is not None else settings.nemotron_model
+        self.api_key = api_key if api_key is not None else settings.verifier_api_key
+        self.base_url = base_url if base_url is not None else settings.verifier_base_url
+        self.model_name = model_name if model_name is not None else settings.verifier_model
+        gen_model = generator_model if generator_model is not None else settings.nemotron_model
+        if enforce_separation and self.model_name and gen_model and self.model_name.strip() == gen_model.strip():
+            raise ValueError(
+                f"VERIFIER_MODEL ('{self.model_name}') must differ from generator NEMOTRON_MODEL ('{gen_model}')"
+            )
 
     async def complete_json(self, system: str, user: str) -> dict:
         if not self.api_key or self.api_key == "your_nvidia_api_key_here":
             raise RuntimeError("NVIDIA_API_KEY is not configured for NemotronLLMClient")
 
-        from openai import AsyncOpenAI
-
-        client = AsyncOpenAI(api_key=self.api_key, base_url=self.base_url)
-        response = await client.chat.completions.create(
-            model=self.model_name,
-            temperature=0.0,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
+        import time
+        from app.llm_runtime import (
+            DEFAULT_LLM_TIMEOUT_SECONDS,
+            extract_token_usage,
+            get_shared_async_openai_client,
+            log_llm_call,
+            retry_async,
         )
+
+        client = get_shared_async_openai_client(
+            self.api_key,
+            self.base_url,
+            timeout=DEFAULT_LLM_TIMEOUT_SECONDS,
+        )
+        t0 = time.perf_counter()
+
+        async def _call():
+            return await client.chat.completions.create(
+                model=self.model_name,
+                temperature=0.0,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            )
+
+        try:
+            response, attempts = await retry_async(_call)
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            log_llm_call(
+                component="verifier",
+                model=self.model_name,
+                prompt_version="verifier-v1",
+                latency_ms=latency_ms,
+                usage=extract_token_usage(response),
+                attempts=attempts,
+                status="ok",
+            )
+        except Exception:
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            log_llm_call(
+                component="verifier",
+                model=self.model_name,
+                prompt_version="verifier-v1",
+                latency_ms=latency_ms,
+                status="error",
+            )
+            raise
+
         raw = (response.choices[0].message.content or "").strip()
         # Strip markdown fences if present
         if raw.startswith("```"):

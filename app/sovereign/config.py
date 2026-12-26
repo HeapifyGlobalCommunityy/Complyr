@@ -20,7 +20,7 @@ LOCAL_MODEL_PROFILES: dict[str, dict[str, str]] = {
         "data_egress": "none",
     },
     "nemotron_private": {
-        "model_id": "nvidia/llama-3.1-nemotron-70b-instruct",
+        "model_id": "nvidia/nemotron-3.5-lightning-30b-a3b",
         "runtime": "nim_self_hosted",
         "data_egress": "none",
     },
@@ -104,7 +104,7 @@ def resolve_sovereign_policy(
         allowed_regions=["ap-south-1", "ap-south-2"],
         selected_model=ModelProfile(
             alias=alias,
-            model_id=os.getenv("NEMOTRON_MODEL", "nvidia/llama-3.1-nemotron-70b-instruct"),
+            model_id=os.getenv("NEMOTRON_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b"),
             endpoint_url=endpoint,
             private_only=False,
         ),
