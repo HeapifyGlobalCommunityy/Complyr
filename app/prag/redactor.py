@@ -154,6 +154,11 @@ class PIIRedactor:
             if ner_min_score is not None
             else float(os.getenv("PRAG_NER_MIN_SCORE", "0.55"))
         )
+        if ner_backend is None:
+            logger.warning(
+                "PIIRedactor initialized in regex-only mode (NER disabled); "
+                "free-text person names, street addresses, and Devanagari PII are not redacted."
+            )
         return cls(get_redaction_secret(), ner_backend=ner_backend, ner_min_score=min_score)
 
     def _token(self, category: str, raw_value: str) -> str:

@@ -8,7 +8,7 @@ from sqlalchemy import desc, func, select
 
 from app.auth_middleware import api_docs_enabled, authenticate_scoped_request
 from app.celery_app import celery_app
-from app.config import settings
+from app.config import settings, validate_runtime_config
 from app.db import SessionLocal, init_db
 from app.models import Document, DocumentVersion, IngestionFailure, PipelineRunRecord, TextChunk
 from app.semantic_diff.router import router as semantic_diff_router
@@ -57,6 +57,7 @@ _RATE_LIMITER = build_default_limiter()
 
 @asynccontextmanager
 async def lifespan(fastapi_app: FastAPI):
+    validate_runtime_config()
     init_db()
     orchestration_service = OrchestrationService()
     fastapi_app.state.orchestration_service = orchestration_service
