@@ -16,7 +16,11 @@ import hmac
 import logging
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field
+
+# Invisible / zero-width / bidi format characters used to obfuscate IDs (e.g. Aadhaar).
+_INVISIBLE_CHARS_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
 
 from .ner import NERBackend, filter_and_sort_spans
 
@@ -168,7 +172,8 @@ class PIIRedactor:
             )
 
         counts: dict[str, int] = {}
-        current = text
+        # Normalize Unicode confusables and strip zero-width/bidi chars before PII matching.
+        current = _INVISIBLE_CHARS_RE.sub("", unicodedata.normalize("NFKC", text))
 
         # 1. Deterministic regex pass for EMAIL, PAN, IFSC, BANK_ACCOUNT, UPI
         for category, pattern in _PII_PATTERNS:

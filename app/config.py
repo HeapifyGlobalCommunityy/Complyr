@@ -25,6 +25,17 @@ class Settings:
 
 settings = Settings()
 
+
+def validate_runtime_config() -> None:
+    """Fail closed in production if DATABASE_URL uses an insecure local placeholder."""
+    env = os.getenv("COMPLYR_ENV", "production").strip().lower()
+    if env in {"prod", "production"}:
+        db_url = os.getenv("DATABASE_URL", "")
+        if not db_url.strip() or "change-this-local-password" in db_url:
+            raise RuntimeError(
+                "DATABASE_URL must be explicitly set to a non-default secret in production."
+            )
+
 RBI_SOURCES = [
     ("rbi_notifications_rss", "https://rbi.org.in/notifications_rss.xml", "rss"),
     ("rbi_notifications", "https://rbi.org.in/scripts/NotificationUser.aspx", "listing"),

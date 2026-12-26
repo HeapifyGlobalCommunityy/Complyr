@@ -2,7 +2,7 @@ import os
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.config import settings
@@ -14,6 +14,19 @@ class Base(DeclarativeBase):
 
 engine = create_engine(settings.database_url, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def set_tenant_context(session, tenant_id: str) -> None:
+    """Bind ``app.tenant_id`` locally for the current PostgreSQL transaction (RLS enforcement).
+
+    Safely no-ops on non-PostgreSQL engines (e.g. SQLite unit tests).
+    """
+    tid = (tenant_id or "").strip()
+    if not tid:
+        raise ValueError("tenant_id must be a non-empty string for RLS context")
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        session.execute(text("SELECT set_config('app.tenant_id', :tid, true)"), {"tid": tid})
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _ALEMBIC_INI = os.path.join(_PROJECT_ROOT, "alembic.ini")

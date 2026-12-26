@@ -100,11 +100,6 @@ app = FastAPI(
 
 
 @app.middleware("http")
-async def security_headers(request: Request, call_next):
-    return await security_headers_middleware(request, call_next)
-
-
-@app.middleware("http")
 async def prometheus_metrics(request: Request, call_next):
     return await metrics_middleware(request, call_next)
 
@@ -121,6 +116,12 @@ async def api_key_authentication(request: Request, call_next):
     request.state.request_id = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex[:12]}"
     # The auth middleware supplies tenant identity and scopes from the API key.
     return await authenticate_scoped_request(request, call_next)
+
+
+# Registered last so Starlette executes it outermost (covers 401/403/429 responses too).
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    return await security_headers_middleware(request, call_next)
 
 
 def _error_code(status_code: int) -> str:
