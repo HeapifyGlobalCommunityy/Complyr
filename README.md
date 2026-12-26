@@ -174,6 +174,7 @@ Every endpoint (except `/health`, the static `/console` shell, and dev-only docs
 - **Multi-Tenant Isolation:** Tenant-bound API keys (never trusting `X-Tenant-ID`), application-level filtering, and native **PostgreSQL Row-Level Security (RLS)** policies (`alembic/versions/0012_postgres_rls_policies.py`).
 - **Human Authentication (OIDC/MFA):** HTTPS-only, TTL-cached JWKS verification supporting Keycloak, Auth0, and Microsoft Entra ID (`app/oidc_auth.py`), with MFA claim checks and role-to-scope RBAC.
 - **Hardened Ingestion & Containers:** HTTPS domain allowlists with per-hop SSRF/DNS validation, `defusedxml`, PDF page/pixel/OCR timeout caps, atomic write-once storage with SHA-256 verification, JSON-only Celery serialization, sliding-window rate limiting (memory or Redis), non-root container (`10001:10001`), read-only rootfs, and dropped Linux capabilities.
+- **Automated Security & Integration CI:** Every commit to `main` is verified against live `postgres:16-alpine` and `redis:7-alpine` integration tests as well as SAST, SCA, secret, Dockerfile, and container vulnerability scanning (Bandit, Semgrep, `pip-audit`, Gitleaks, Hadolint, and Trivy) with hash-pinned dependencies (`requirements.lock`) and zero open Dependabot alerts.
 - **Four Sovereign Deployment Tiers (`app/sovereign/`):**
   - **Complyr Cloud:** India-resident hosted tier for fast onboarding.
   - **India VPC:** Customer-owned AWS/Azure/GCP India region (`ap-south-1`, `ap-south-2`).
