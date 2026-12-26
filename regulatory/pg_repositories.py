@@ -6,7 +6,17 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+
+
+def _bind_rls(session, tenant_id: str) -> None:
+    """Bind PostgreSQL RLS ``app.tenant_id`` locally for this transaction (no-op on SQLite)."""
+    tid = (tenant_id or "").strip()
+    if not tid:
+        raise ValueError("tenant_id must be a non-empty string for RLS context")
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        session.execute(text("SELECT set_config('app.tenant_id', :tid, true)"), {"tid": tid})
 
 from regulatory.models import AuditEvent, IngestionJob, Obligation, Regulation, RegulationClause
 from regulatory.orm_models import (
@@ -223,6 +233,7 @@ class PostgresProfileRepo:
 
     def set_profile(self, tenant_id: str, profile: dict) -> None:
         with self._sf() as session:
+            _bind_rls(session, tenant_id)
             existing = session.get(RegTenantProfileRecord, tenant_id)
             if existing is None:
                 session.add(
@@ -239,6 +250,7 @@ class PostgresProfileRepo:
 
     def get_profile(self, tenant_id: str) -> dict | None:
         with self._sf() as session:
+            _bind_rls(session, tenant_id)
             row = session.get(RegTenantProfileRecord, tenant_id)
             return dict(row.profile_json) if row else None
 
@@ -252,6 +264,7 @@ class PostgresAssessmentRepo:
     def save(self, tenant_id: str, result: dict) -> None:
         check_id = result["check_id"]
         with self._sf() as session:
+            _bind_rls(session, tenant_id)
             existing = session.get(RegAssessmentRecord, (tenant_id, check_id))
             if existing is None:
                 session.add(
@@ -269,11 +282,13 @@ class PostgresAssessmentRepo:
 
     def get(self, tenant_id: str, check_id: str) -> dict | None:
         with self._sf() as session:
+            _bind_rls(session, tenant_id)
             row = session.get(RegAssessmentRecord, (tenant_id, check_id))
             return dict(row.result_json) if row else None
 
     def list(self, tenant_id: str) -> list[dict]:
         with self._sf() as session:
+            _bind_rls(session, tenant_id)
             rows = session.scalars(
                 select(RegAssessmentRecord).where(RegAssessmentRecord.tenant_id == tenant_id)
             ).all()
