@@ -27,6 +27,8 @@ from app.sovereign.config import assert_egress_allowed, resolve_sovereign_policy
 
 def _mount(router):
     app = FastAPI()
+    app.state.market_standard_service = MarketStandardService()
+    app.state.assurance_portal_service = AssurancePortalService()
 
     @app.middleware("http")
     async def inject(request: Request, call_next):

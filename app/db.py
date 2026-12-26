@@ -26,6 +26,8 @@ def init_db():
     from app.obligation_graph import models as obligation_graph_models  # noqa: F401
     from app.semantic_diff import models as semantic_diff_models  # noqa: F401
     from regulatory import orm_models as regulatory_orm_models  # noqa: F401
+    from app.market_standard import orm_models as market_standard_orm_models  # noqa: F401
+    from app.assurance_portal import orm_models as assurance_portal_orm_models  # noqa: F401
 
     if os.path.exists(_ALEMBIC_INI):
         alembic_cfg = Config(_ALEMBIC_INI)

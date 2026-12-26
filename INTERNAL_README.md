@@ -68,13 +68,13 @@
   - Production & Cloud Hardening: Integration CI (`.github/workflows/integration.yml`), Rate Limiter (`app/rate_limit.py`), `ner` Docker target, `JWKSClient`, S3 Object Lock adapter, DB roles SQL, Prometheus metrics & Alertmanager, Secrets Manager/Vault adapter, India-region Terraform IaC, `scripts/lock_deps.sh`
   - Strategic Enterprise Additions (§8.1–8.6) & Industry Controls (DLQ, sanctions normalizer, PostgreSQL RLS `0012`, W3C `traceparent`/JSON logs, backup verification script, maker-checker, AI eval/PII red-team harness, PDF fuzz harness, control matrix)
   - Remaining spec depth: Market Standard clause library & opt-outs, Assurance Portal sampling & exceptions, upgraded React/TypeScript `console-spa/`
-  - **Branch `fix/reliability-hardening` (pushed, PR #16 open):**
+  - **PR #16 — Reliability Hardening (merged into `main` at `299b9bc`):**
     - `6c0ef3e` Task 1: Replaced retired `nvidia/llama-3.1-nemotron-70b-instruct` & `meta/llama-3.3-70b-instruct` defaults with `nvidia/nemotron-3.5-lightning-30b-a3b` (generator) & `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (verifier); enforced `VERIFIER_MODEL != NEMOTRON_MODEL`; surfaced `used_heuristic_fallback` in logs & job metadata.
     - `369d027` Task 2: Removed `"complyr-prag-default-key"`, required `PRAG_REDACTION_SECRET` at startup (fail-closed), added Verhoeff Aadhaar validation + sensitive 12-digit `ACCOUNT_ID` fallback, dot-separated Aadhaar, oddly grouped phones, and `"account number is ..."`.
     - `ea3da7a` Task 3: Added 6-stage E2E test (`tests/test_task3_e2e_pipeline.py`) + 5 LLM failure-mode tests (`model_down`, `timeout`, `bad_json`, `missing_changes_key`, `truncated_response`).
     - `20b0ad5` Task 4: Added `app/llm_runtime.py` (structured token/latency logging, tenant-safe LRU/TTL cache, reused `AsyncOpenAI` client with timeout & exponential backoff) and `entail_claims_batched` in `verifier_agent/verifier/llm_checks.py`.
     - `179144c` Context-scoped DOB redaction (`DOB`, `date of birth`, `d.o.b.`, `born on`, `birth date`), `.trivyignore` for verified stale `CVE-2025-47273` (`setuptools-84.2.1` installed), and doc updates.
-    - *(uncommitted)* Redundancy cleanup: aligned `Applicability-Agent/requirements.txt` floor pins with root `requirements.txt` and removed the `xml.etree.ElementTree` fallback in `app/crawler.py` (`defusedxml` is required).
+    - `02efe59` Redundancy cleanup (`Applicability-Agent/requirements.txt` pins aligned to root; `xml.etree.ElementTree` fallback removed in `app/crawler.py`) and semantic diff cache isolation fix (`33/33` passing in CI).
 
 ---
 
@@ -95,6 +95,7 @@ Single linear chain (verified unbroken):
 11. `0010_postgres_orchestration`
 12. `0011_atlas_intake`
 13. `0012_postgres_rls_policies` *(PostgreSQL only; safely no-ops on SQLite)*
+14. `0013_market_standard_assurance` *(Market Standard & Assurance Portal tables + RLS)*
 
 ---
 
@@ -138,10 +139,11 @@ Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static she
 - [x] **SAST / SCA / Hadolint / Gitleaks (`main`) green:** Bandit, Semgrep, `pip-audit` (`--ignore-vuln CVE-2026-137940`), Hadolint, and Gitleaks (`.gitleaks.toml`) passing on `origin/main`.
 - [x] **Context-scoped DOB redaction:** implemented in `app/prag/redactor.py` and verified (`15 passed` in `test_task2_pii_redaction.py` + `test_prag.py`).
 - [x] **Trivy stale finding documented & ignored:** `CVE-2025-47273` (`setuptools 70.3.0`) verified absent via Trivy table (`setuptools-84.2.1` has `0` vulns); ignored in `.trivyignore`.
-- [ ] **Merge PR #16 (`fix/reliability-hardening`):** confirm `.github/workflows/integration.yml` and `security.yml` green on PR #16 and merge into `main`.
+- [x] **Merge PR #16 (`fix/reliability-hardening`):** merged into `main` at `299b9bc` (`Full pytest suite against PostgreSQL 16 & Redis 7`, `Verify base & optional NER Docker build`, `sast-and-sca`, `Bandit`, and `Trivy` code scanning all **PASS**).
+- [x] **Pass `trivyignores: .trivyignore` in `security.yml`:** added to `aquasecurity/trivy-action` so `container-scan` ignores confirmed stale `CVE-2025-47273`.
 - [ ] **Live NVIDIA LLM verification & benchmarking:** run completion smoke test, latency, and token measurement with real `NVIDIA_API_KEY` against `nvidia/nemotron-3.5-lightning-30b-a3b` and `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`.
 - [ ] **Benchmark Presidio NER accuracy:** evaluate `docker build --target ner` on Indian transliterated names/addresses.
-- [ ] **Persist Market Standard & Assurance Portal:** migrate `app/market_standard/service.py` and `app/assurance_portal/service.py` from in-memory stores to PostgreSQL tables.
+- [x] **Persist Market Standard & Assurance Portal:** added `app/market_standard/orm_models.py` + `pg_service.py`, `app/assurance_portal/orm_models.py` + `pg_service.py`, migration `0013_market_standard_assurance.py` (with PostgreSQL RLS), and `tests/test_ms_and_assurance_pg.py`.
 - [ ] **Provision AWS India infrastructure:** run `terraform init && terraform apply` inside `deploy/terraform/` (`ap-south-1` / `ap-south-2`), populate Secrets Manager/Vault, and run `deploy/postgres/init-roles.sql`.
 - [ ] **Connect live IdP (OIDC + MFA):** configure Keycloak, Auth0, or Microsoft Entra ID and set `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `JWKS_URL`.
 - [ ] **Handle blocked opt-in feeds:** `6/8` live (`rbi_faqs`, `rbi_draft_directions`, `rbi_press_releases`, `pmla_fiu_ind`, `dpdp_meity`, `sebi_circulars`); `fatf_updates` and `mca_notifications` returned HTTP `403`.

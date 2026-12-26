@@ -7,11 +7,15 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from app.assurance_portal.router import router as assurance_router
+from app.assurance_portal.service import AssurancePortalService
 from app.market_standard.router import router as market_router
+from app.market_standard.service import MarketStandardService
 
 
 def _mount(router):
     app = FastAPI()
+    app.state.market_standard_service = MarketStandardService()
+    app.state.assurance_portal_service = AssurancePortalService()
 
     @app.middleware("http")
     async def inject(request: Request, call_next):

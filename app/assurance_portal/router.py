@@ -34,10 +34,12 @@ def _tenant_id(request: Request) -> str:
     return tid.strip()
 
 
-def _svc(request: Request) -> AssurancePortalService:
+def _svc(request: Request):
     svc = getattr(request.app.state, "assurance_portal_service", None)
     if svc is None:
-        svc = AssurancePortalService()
+        from .pg_service import PostgresAssurancePortalService
+
+        svc = PostgresAssurancePortalService()
         request.app.state.assurance_portal_service = svc
     return svc
 
