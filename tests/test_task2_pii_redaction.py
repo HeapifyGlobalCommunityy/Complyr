@@ -83,12 +83,19 @@ def test_oddly_grouped_phones_and_account_number_is_phrasing():
     assert res.counts.get("BANK_ACCOUNT") == 3
 
 
-def test_names_and_dob_pass_through_documented_when_ner_disabled():
+def test_names_pass_through_and_dob_context_redacted_without_touching_regulatory_dates():
     red = PIIRedactor(secret_key="synthetic-task2-key")
-    # Regex-only mode (NER disabled): person names and dates of birth intentionally documented as pass-through.
-    sample = "Applicant Aarav Sharma, DOB 14/05/1991, born 1991-05-14."
+    # Names still pass through when NER is disabled; explicit DOB context is now redacted!
+    sample = (
+        "Applicant Aarav Sharma, DOB 14/05/1991, born on 1991-05-14, date of birth: 14 May 1991. "
+        "Effective date: 01/04/2026; deadline 2026-11-30."
+    )
     res = red.redact(sample)
     assert "Aarav Sharma" in res.redacted_text
-    assert "14/05/1991" in res.redacted_text
-    assert "1991-05-14" in res.redacted_text
+    for dob in ("14/05/1991", "1991-05-14", "14 May 1991"):
+        assert dob not in res.redacted_text
+    assert res.counts.get("DOB") == 3
+    # Regulatory dates MUST remain untouched
+    assert "01/04/2026" in res.redacted_text
+    assert "2026-11-30" in res.redacted_text
     assert res.ner_enabled is False

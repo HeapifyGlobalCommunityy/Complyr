@@ -87,6 +87,13 @@ _PII_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("PAN", re.compile(r"(?i)\b[A-Z]{5}[0-9]{4}[A-Z]\b")),
     ("IFSC", re.compile(r"(?i)\b[A-Z]{4}0[A-Z0-9]{6}\b")),
     (
+        "DOB",
+        re.compile(
+            r"(?i)(\b(?:d\.?o\.?b\.?|date\s+of\s+birth|birth\s*date|born(?:\s+on)?)\s*(?:is|:|-)?\s*)"
+            r"(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{4}[/\-.]\d{1,2}[/\-.]\d{1,2}|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{4})\b"
+        ),
+    ),
+    (
         "BANK_ACCOUNT",
         re.compile(
             r"(?i)(\b(?:account|acct|a/c)\s{0,3}(?:no\.?|number|#)?\s{0,3}(?:is|:|-)?\s{0,3})"

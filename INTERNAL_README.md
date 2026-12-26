@@ -68,6 +68,11 @@
   - Production & Cloud Hardening: Integration CI (`.github/workflows/integration.yml`), Rate Limiter (`app/rate_limit.py`), `ner` Docker target, `JWKSClient`, S3 Object Lock adapter, DB roles SQL, Prometheus metrics & Alertmanager, Secrets Manager/Vault adapter, India-region Terraform IaC, `scripts/lock_deps.sh`
   - Strategic Enterprise Additions (§8.1–8.6) & Industry Controls (DLQ, sanctions normalizer, PostgreSQL RLS `0012`, W3C `traceparent`/JSON logs, backup verification script, maker-checker, AI eval/PII red-team harness, PDF fuzz harness, control matrix)
   - Remaining spec depth: Market Standard clause library & opt-outs, Assurance Portal sampling & exceptions, upgraded React/TypeScript `console-spa/`
+  - **Branch `fix/reliability-hardening` (local, unpushed):**
+    - `6c0ef3e` Task 1: Replaced retired `nvidia/llama-3.1-nemotron-70b-instruct` & `meta/llama-3.3-70b-instruct` defaults with `nvidia/nemotron-3.5-lightning-30b-a3b` (generator) & `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (verifier); enforced `VERIFIER_MODEL != NEMOTRON_MODEL`; surfaced `used_heuristic_fallback` in logs & job metadata.
+    - `369d027` Task 2: Removed `"complyr-prag-default-key"`, required `PRAG_REDACTION_SECRET` at startup (fail-closed), added Verhoeff Aadhaar validation + sensitive 12-digit `ACCOUNT_ID` fallback, dot-separated Aadhaar, oddly grouped phones, and `"account number is ..."`.
+    - `ea3da7a` Task 3: Added 6-stage E2E test (`tests/test_task3_e2e_pipeline.py`) + 5 LLM failure-mode tests (`model_down`, `timeout`, `bad_json`, `missing_changes_key`, `truncated_response`).
+    - `20b0ad5` Task 4: Added `app/llm_runtime.py` (structured token/latency logging, tenant-safe LRU/TTL cache, reused `AsyncOpenAI` client with timeout & exponential backoff) and `entail_claims_batched` in `verifier_agent/verifier/llm_checks.py`.
 
 ---
 
@@ -105,6 +110,7 @@ Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static she
 
 **Host Python (`Python 3.13.3`, SQLite/mocks):**
 - Full host-compatible suite (`300` base + `4` production hardening + `3` cloud/observability + `6` enterprise additions + `6` AI evals/industry controls + `3` remaining spec depth): **`322 passed, 1 skipped, 0 failed`**
+- Reliability hardening branch (`test_task1_model_separation.py`, `test_task2_pii_redaction.py`, `test_task3_e2e_pipeline.py`, `test_task4_llm_efficiency.py` + `test_verifier.py` + `test_prag.py` + `test_compliance_pipeline.py`): **`all green`** (`38 passed` on Tasks 1/3/4 + verifier; `29 passed` on Task 2 + PRAG/NER/alerts/evals; `29 passed` on Task 1 + verifier/pipeline)
 - `Applicability-Agent/tests/`: **`65 passed, 0 failed`**
 - Post-PR #14 verification (`test_atlas.py`, `test_production_hardening.py`, `test_cloud_and_observability.py`, `test_authorization.py`): **`83 passed, 19 skipped`** (`19` Postgres-only parametrized Atlas cases; `5` Atlas tests require Docker-only packages `openpyxl`, `fitz`, `celery`)
 - Python syntax check (`py_compile`): **`75 files OK`**
@@ -125,11 +131,17 @@ Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static she
 
 ## 6. Remaining External Execution Checklist
 
-- [ ] **Push & confirm GitHub Actions green:** verify `.github/workflows/integration.yml` and `.github/workflows/security.yml` pass on live `postgres:16-alpine` + `redis:7-alpine`.
-- [ ] **Generate hash-pinned lockfile & close CVEs:** run `bash scripts/lock_deps.sh` on a networked machine/CI runner to generate `requirements.lock` and resolve the 60 Dependabot alerts previously reported on `origin/main` (5 critical, 37 high, 18 moderate).
+- [x] **Integration CI (`main`) green:** `.github/workflows/integration.yml` passing on live `postgres:16-alpine` + `redis:7-alpine`.
+- [x] **Dependabot open alerts closed:** dropped from `61` → **`0`** on `origin/main` (`requirements.lock` generated).
+- [x] **SAST / SCA / Hadolint / Gitleaks (`main`) green:** Bandit, Semgrep, `pip-audit` (`--ignore-vuln CVE-2026-137940`), Hadolint, and Gitleaks (`.gitleaks.toml`) passing on `origin/main`.
+- [ ] **Push & merge `fix/reliability-hardening`:** run the 4 new reliability commits (`6c0ef3e`, `369d027`, `ea3da7a`, `20b0ad5`) through `.github/workflows/integration.yml` and `security.yml` on GitHub Actions.
+- [ ] **Clear final Trivy CI finding:** inspect the Trivy table summary pushed in `53ac526` (`setuptools 70.3.0` false positive / residual finding).
+- [ ] **Live NVIDIA LLM verification & benchmarking:** run completion smoke test, latency, and token measurement with real `NVIDIA_API_KEY` against `nvidia/nemotron-3.5-lightning-30b-a3b` and `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`.
+- [ ] **Context-scoped DOB & NER accuracy:** add DOB-context redaction (`dob`, `date of birth`, `born on`) and benchmark Presidio NER on Indian transliterated names/addresses (`docker build --target ner`).
+- [ ] **Persist Market Standard & Assurance Portal:** migrate `app/market_standard/service.py` and `app/assurance_portal/service.py` from in-memory stores to PostgreSQL tables.
 - [ ] **Provision AWS India infrastructure:** run `terraform init && terraform apply` inside `deploy/terraform/` (`ap-south-1` / `ap-south-2`), populate Secrets Manager/Vault, and run `deploy/postgres/init-roles.sql`.
 - [ ] **Connect live IdP (OIDC + MFA):** configure Keycloak, Auth0, or Microsoft Entra ID and set `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `JWKS_URL`.
-- [ ] **Verify opt-in regulatory feeds:** run `python scripts/verify_feeds.py` on a networked host and enable only working/approved sources in `app/sources.py`.
+- [ ] **Handle blocked opt-in feeds:** `6/8` live (`rbi_faqs`, `rbi_draft_directions`, `rbi_press_releases`, `pmla_fiu_ind`, `dpdp_meity`, `sebi_circulars`); `fatf_updates` and `mca_notifications` returned HTTP `403`.
 - [ ] **Connect live sanctions & priority connectors:** ingest live OpenSanctions/UN/OFAC/UAPA deltas into `app/kyc/sanctions_feed.py` and implement wire-level OAuth/API clients for customer-selected connectors (§8.5).
 - [ ] **Deploy live alerting & backup drills:** mount `/run/secrets/pagerduty_routing_key` and `/run/secrets/slack_webhook_url` for `deploy/observability/alertmanager.yml` and schedule `scripts/backup_and_verify.sh` + quarterly restore drills.
 - [ ] **Independent assurance & legal review:** CERT-In empanelled VAPT/PDF fuzzing, SOC 2 Type II / ISO 27001 certification, and formal Indian compliance-counsel sign-off on all statutory thresholds (RBI, PMLA, DPDP Act 2023, CERT-In 180-day logs).
