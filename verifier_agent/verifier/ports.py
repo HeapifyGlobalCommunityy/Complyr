@@ -238,12 +238,20 @@ class NemotronLLMClient:
         api_key: str | None = None,
         base_url: str | None = None,
         model_name: str | None = None,
+        *,
+        generator_model: str | None = None,
+        enforce_separation: bool = True,
     ):
         from app.config import settings
 
-        self.api_key = api_key if api_key is not None else settings.nvidia_api_key
-        self.base_url = base_url if base_url is not None else settings.nvidia_base_url
-        self.model_name = model_name if model_name is not None else settings.nemotron_model
+        self.api_key = api_key if api_key is not None else settings.verifier_api_key
+        self.base_url = base_url if base_url is not None else settings.verifier_base_url
+        self.model_name = model_name if model_name is not None else settings.verifier_model
+        gen_model = generator_model if generator_model is not None else settings.nemotron_model
+        if enforce_separation and self.model_name and gen_model and self.model_name.strip() == gen_model.strip():
+            raise ValueError(
+                f"VERIFIER_MODEL ('{self.model_name}') must differ from generator NEMOTRON_MODEL ('{gen_model}')"
+            )
 
     async def complete_json(self, system: str, user: str) -> dict:
         if not self.api_key or self.api_key == "your_nvidia_api_key_here":

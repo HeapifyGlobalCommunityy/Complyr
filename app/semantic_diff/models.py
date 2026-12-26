@@ -19,7 +19,7 @@ class SemanticDiffJob(Base):
     new_version_id: Mapped[int] = mapped_column(ForeignKey("document_versions.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(50), default="PENDING")  # PENDING, RUNNING, COMPLETED, FAILED
     total_changes_detected: Mapped[int] = mapped_column(Integer, default=0)
-    model_used: Mapped[str] = mapped_column(String(100), default="nvidia/llama-3.1-nemotron-70b-instruct")
+    model_used: Mapped[str] = mapped_column(String(100), default="nvidia/nemotron-3.5-lightning-30b-a3b")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

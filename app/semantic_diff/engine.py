@@ -384,6 +384,13 @@ def execute_semantic_diff(
 
         all_detected_changes: list[SemanticDiffItemSchema] = []
         used_fallback = client is None
+        if client is None:
+            logger.warning(
+                "Semantic diff job %s running in deterministic heuristic fallback mode "
+                "(no configured LLM client for model=%s).",
+                job.id,
+                settings.nemotron_model,
+            )
         matched_base_refs = set()
         uncertain_alignment = False
 
@@ -414,6 +421,13 @@ def execute_semantic_diff(
                 )
 
             if section_changes is None:
+                if client is not None:
+                    logger.warning(
+                        "Semantic diff job %s falling back to heuristic analysis for clause '%s' (model=%s).",
+                        job.id,
+                        new_ref,
+                        settings.nemotron_model,
+                    )
                 used_fallback = True
                 section_changes = run_heuristic_diff_on_clause(
                     new_ref=new_ref,
