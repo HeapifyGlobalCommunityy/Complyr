@@ -134,16 +134,8 @@ Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static she
 
 ## 6. Remaining External Execution Checklist
 
-- [x] **Integration CI (`main`) green:** `.github/workflows/integration.yml` passing on live `postgres:16-alpine` + `redis:7-alpine`.
-- [x] **Dependabot open alerts closed:** dropped from `61` → **`0`** on `origin/main` (`requirements.lock` generated).
-- [x] **SAST / SCA / Hadolint / Gitleaks (`main`) green:** Bandit, Semgrep, `pip-audit` (`--ignore-vuln CVE-2026-137940`), Hadolint, and Gitleaks (`.gitleaks.toml`) passing on `origin/main`.
-- [x] **Context-scoped DOB redaction:** implemented in `app/prag/redactor.py` and verified (`15 passed` in `test_task2_pii_redaction.py` + `test_prag.py`).
-- [x] **Trivy stale finding documented & ignored:** `CVE-2025-47273` (`setuptools 70.3.0`) verified absent via Trivy table (`setuptools-84.2.1` has `0` vulns); ignored in `.trivyignore`.
-- [x] **Merge PR #16 (`fix/reliability-hardening`):** merged into `main` at `299b9bc` (`Full pytest suite against PostgreSQL 16 & Redis 7`, `Verify base & optional NER Docker build`, `sast-and-sca`, `Bandit`, and `Trivy` code scanning all **PASS**).
-- [x] **Pass `trivyignores: .trivyignore` in `security.yml`:** added to `aquasecurity/trivy-action` so `container-scan` ignores confirmed stale `CVE-2025-47273`.
 - [ ] **Live NVIDIA LLM verification & benchmarking:** run completion smoke test, latency, and token measurement with real `NVIDIA_API_KEY` against `nvidia/nemotron-3.5-lightning-30b-a3b` and `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`.
 - [ ] **Benchmark Presidio NER accuracy:** evaluate `docker build --target ner` on Indian transliterated names/addresses.
-- [x] **Persist Market Standard & Assurance Portal:** added `app/market_standard/orm_models.py` + `pg_service.py`, `app/assurance_portal/orm_models.py` + `pg_service.py`, migration `0013_market_standard_assurance.py` (with PostgreSQL RLS), and `tests/test_ms_and_assurance_pg.py`.
 - [ ] **Provision AWS India infrastructure:** run `terraform init && terraform apply` inside `deploy/terraform/` (`ap-south-1` / `ap-south-2`), populate Secrets Manager/Vault, and run `deploy/postgres/init-roles.sql`.
 - [ ] **Connect live IdP (OIDC + MFA):** configure Keycloak, Auth0, or Microsoft Entra ID and set `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `JWKS_URL`.
 - [ ] **Handle blocked opt-in feeds:** `6/8` live (`rbi_faqs`, `rbi_draft_directions`, `rbi_press_releases`, `pmla_fiu_ind`, `dpdp_meity`, `sebi_circulars`); `fatf_updates` and `mca_notifications` returned HTTP `403`.
@@ -156,7 +148,6 @@ Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static she
 ## 7. Known Environment Constraints & Notes
 
 - Windows host Python 3.13.3 does not have `celery`, `psycopg`, `openpyxl`, `fitz` (PyMuPDF), `langgraph-checkpoint-sqlite`, `terraform`, `pip-compile`, or `pip-audit` installed; `docker`, `node`, and `npm` are installed.
-- `app/market_standard/service.py` and `app/assurance_portal/service.py` currently use thread-safe in-memory stores; swap to PostgreSQL tables before multi-replica production deployment.
 - `app/prag/redactor.py` defaults to regex-only; Presidio NER is opt-in via `PRAG_NER_ENABLED=true` and `docker build --target ner`.
 - Always respect git safety: **do not push to `origin` without explicit approval.**
 

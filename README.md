@@ -235,7 +235,7 @@ regulatory/           Persistent Regulation API & SQLAlchemy repositories
 orchestration/        Two-tier LangGraph orchestration & PostgreSQL persistence
 verifier_agent/       Grounded-or-silent claim verification agent (batched entailment)
 team3_remediation/    Remediation planning, closure & human review workflows
-alembic/              Database migrations (0001_initial_schema -> 0012_postgres_rls_policies)
+alembic/              Database migrations (0001_initial_schema -> 0013_market_standard_assurance)
 sdk/                  Python (sdk/python/) & JS/TS (sdk/js/) single-API-key SDKs
 console-spa/          React/TypeScript dark-mode Console SPA
 deploy/               Terraform IaC, PostgreSQL role SQL, Prometheus & Alertmanager configs
@@ -248,7 +248,7 @@ tests/                Unit, integration, security, eval, acceptance & fuzzing su
 
 - **Free-text person names:** Context-scoped dates of birth (`DOB`, `date of birth`, `born on`) are redacted by regex without touching regulatory dates. Free-text person names pass through in default regex-only mode (`PRAG_NER_ENABLED=false`); enable `--target ner` (`PRAG_NER_ENABLED=true`) for Presidio `PERSON`/`LOCATION` redaction.
 - **External integrations:** Live `fatf_updates` and `mca_notifications` return HTTP `403` to automated clients; `6/8` opt-in feeds are live (`rbi_faqs`, `rbi_draft_directions`, `rbi_press_releases`, `pmla_fiu_ind`, `dpdp_meity`, `sebi_circulars`). Wire-level OAuth/API clients for customer-selected connectors (§8.5) and live OpenSanctions/UN/OFAC/UAPA delta feeds require vendor credentials.
-- **Production deployment:** Migrate `Market Standard` and `Assurance Portal` in-memory stores to PostgreSQL before multi-replica rollout, apply `deploy/terraform/` in AWS `ap-south-1`/`ap-south-2`, connect a live OIDC/MFA provider, and complete independent VAPT, SOC 2 Type II / ISO 27001, and Indian compliance-counsel sign-off.
+- **Production deployment:** Apply `deploy/terraform/` in AWS `ap-south-1`/`ap-south-2`, connect a live OIDC/MFA provider, and complete independent VAPT, SOC 2 Type II / ISO 27001, and Indian compliance-counsel sign-off.
 
 ---
 
