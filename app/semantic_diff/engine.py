@@ -1,12 +1,19 @@
 import json
 import logging
 import re
+import time
 from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.llm_runtime import (
+    RegulatoryLLMCache,
+    build_cache_key,
+    extract_token_usage,
+    log_llm_call,
+)
 from app.models import DocumentVersion
 from app.semantic_diff.models import SemanticDiffItem, SemanticDiffJob
 from app.semantic_diff.schemas import ChangeCategory, ModalityShift, SemanticDiffItemSchema
@@ -14,6 +21,8 @@ from app.semantic_diff.schemas import ChangeCategory, ModalityShift, SemanticDif
 from app.semantic_diff.quality import (align_clauses, equivalent_obligation, source_projection)
 
 logger = logging.getLogger(__name__)
+SEMANTIC_DIFF_PROMPT_VERSION = "semantic-diff-v1"
+_REGULATORY_DIFF_CACHE = RegulatoryLLMCache(max_entries=2048, ttl_seconds=3600)
 
 
 class ComparisonInputError(ValueError):
@@ -176,6 +185,24 @@ Output valid JSON only:
 === UPDATED TEXT ({new_clause_ref}) ===
 {new_clause_text}
 """
+    cache_key = build_cache_key(
+        model,
+        SEMANTIC_DIFF_PROMPT_VERSION,
+        (base_clause_ref, base_clause_text or "", new_clause_ref, new_clause_text),
+    )
+    hit, cached_items = _REGULATORY_DIFF_CACHE.get(cache_key, contains_tenant_data=False)
+    if hit:
+        log_llm_call(
+            component="semantic_diff",
+            model=model,
+            prompt_version=SEMANTIC_DIFF_PROMPT_VERSION,
+            latency_ms=0.0,
+            cache_hit=True,
+            status="ok",
+        )
+        return [SemanticDiffItemSchema(**d) for d in cached_items]
+
+    t0 = time.perf_counter()
     try:
         response = client.chat.completions.create(
             model=model,
@@ -186,6 +213,16 @@ Output valid JSON only:
             temperature=0.1,
             max_tokens=2048,
             extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+        )
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        log_llm_call(
+            component="semantic_diff",
+            model=model,
+            prompt_version=SEMANTIC_DIFF_PROMPT_VERSION,
+            latency_ms=latency_ms,
+            usage=extract_token_usage(response),
+            cache_hit=False,
+            status="ok",
         )
 
         if response.choices[0].finish_reason != "stop":
@@ -228,9 +265,23 @@ Output valid JSON only:
             if item.base_text_span:
                 find_char_offsets(base_clause_text, item.base_text_span)
         # Identical evidence and equivalent wording do not establish a semantic change.
-        return [item for item in items if not item.base_text_span or
-                not equivalent_obligation(item.base_text_span, item.new_text_span)]
+        filtered = [item for item in items if not item.base_text_span or
+                    not equivalent_obligation(item.base_text_span, item.new_text_span)]
+        _REGULATORY_DIFF_CACHE.set(
+            cache_key,
+            [item.model_dump(mode="json") for item in filtered],
+            contains_tenant_data=False,
+        )
+        return filtered
     except Exception as exc:
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        log_llm_call(
+            component="semantic_diff",
+            model=model,
+            prompt_version=SEMANTIC_DIFF_PROMPT_VERSION,
+            latency_ms=latency_ms,
+            status="error",
+        )
         logger.warning("Section analysis failed for %s: %s", new_clause_ref, exc)
         return None
 
