@@ -1,4 +1,5 @@
 import os
+from contextlib import contextmanager
 
 from alembic import command
 from alembic.config import Config
@@ -39,6 +40,15 @@ def set_tenant_context(session, tenant_id: str) -> None:
     bind = session.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
         session.execute(text("SELECT set_config('app.tenant_id', :tid, true)"), {"tid": tid})
+
+
+@contextmanager
+def tenant_session(tenant_id: str, session_factory=None):
+    """Yield a SQLAlchemy session with PostgreSQL RLS ``app.tenant_id`` bound locally."""
+    factory = session_factory or SessionLocal
+    with factory() as session:
+        set_tenant_context(session, tenant_id)
+        yield session
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _ALEMBIC_INI = os.path.join(_PROJECT_ROOT, "alembic.ini")

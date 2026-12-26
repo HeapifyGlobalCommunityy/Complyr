@@ -99,7 +99,14 @@ class AssurancePortalService:
             rec["revoked"] = True
             return AssuranceGrant(**{k: v for k, v in rec.items() if k != "token_hash"})
 
-    def verify_token(self, raw_token: str, *, export_id: str | None = None, now: datetime | None = None) -> AssuranceGrant | None:
+    def verify_token(
+        self,
+        raw_token: str,
+        *,
+        export_id: str | None = None,
+        tenant_id: str | None = None,
+        now: datetime | None = None,
+    ) -> AssuranceGrant | None:
         ts = now or datetime.now(timezone.utc)
         th = self._hash_token((raw_token or "").strip())
         with self._lock:
@@ -108,6 +115,8 @@ class AssurancePortalService:
                 return None
             rec = self._grants.get(gid)
             if rec is None or rec["revoked"]:
+                return None
+            if tenant_id is not None and rec["tenant_id"] != tenant_id:
                 return None
             if datetime.fromisoformat(rec["expires_at"]) <= ts:
                 return None

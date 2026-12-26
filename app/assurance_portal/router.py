@@ -75,7 +75,7 @@ def verify_grant(
             status_code=400,
             detail="Pass the assurance grant token in the X-Assurance-Token header (query tokens are disabled).",
         )
-    verified = _svc(request).verify_token(token, export_id=export_id)
+    verified = _svc(request).verify_token(token, export_id=export_id, tenant_id=caller_tenant)
     if verified is None or verified.tenant_id != caller_tenant:
         raise HTTPException(status_code=403, detail="Assurance grant invalid, expired, revoked, or out of scope")
     return verified
