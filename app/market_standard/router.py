@@ -21,10 +21,12 @@ def _tenant_id(request: Request) -> str:
     return tid.strip()
 
 
-def _svc(request: Request) -> MarketStandardService:
+def _svc(request: Request):
     svc = getattr(request.app.state, "market_standard_service", None)
     if svc is None:
-        svc = MarketStandardService()
+        from .pg_service import PostgresMarketStandardService
+
+        svc = PostgresMarketStandardService()
         request.app.state.market_standard_service = svc
     return svc
 

@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.semantic_diff.engine import (
+    _REGULATORY_DIFF_CACHE,
     analyze_section_pair_with_nemotron, execute_semantic_diff,
     find_char_offsets, locate_span, parse_clauses_from_text, run_heuristic_diff_on_clause,
     ComparisonInputError,
@@ -24,6 +25,9 @@ from app.semantic_diff.engine import VersionNotFoundError
 
 
 class SemanticDiffTests(unittest.TestCase):
+    def setUp(self):
+        _REGULATORY_DIFF_CACHE.clear()
+
     def client(self, payload, finish_reason="stop"):
         client = Mock()
         client.chat.completions.create.return_value = SimpleNamespace(choices=[
@@ -66,7 +70,9 @@ class SemanticDiffTests(unittest.TestCase):
 
     def test_empty_success_distinct_from_failure(self):
         self.assertEqual(self.analyze(self.client({"changes": []})), [])
+        _REGULATORY_DIFF_CACHE.clear()
         self.assertIsNone(self.analyze(self.client({})))
+        _REGULATORY_DIFF_CACHE.clear()
         self.assertIsNone(self.analyze(self.client({"changes": []}, "length")))
 
     def test_invented_model_citation_rejected(self):

@@ -40,7 +40,8 @@ Most NBFC compliance workflows still rely on manual tracking across emails, spre
 - **Semantic Change Detection & Applicability:** Identifies clause-level regulatory shifts and evaluates NBFC-specific impact using a dedicated applicability service.
 - **Canonical Obligation Graph & Compliance Fabric:** Tracks the full 8-hop chain (`OBLIGATION → APPLIES_TO → CONTROL → EVIDENCE → OWNER → SYSTEM → RISK → DEADLINE`) alongside live tenant state (policies, customer journeys, vendors, consent logs, data flows, tickets, and approvals).
 - **Grounded Verification & Remediation:** Verifies claims against exact source spans before release, enforces maker-checker approvals, tracks remediation actions, and seals verified evidence in a tamper-evident **Audit Evidence Vault**.
-- **Privacy RAG (PRAG) & Dual-Rail Reasoning:** Combines deterministic Indian PII redaction (`PAN`, `AADHAAR`, `IFSC`, `BANK_ACCOUNT`, `PHONE`, `EMAIL`, `UPI`) with optional Microsoft Presidio NER, deny-by-default policy-based access control, and strict separation between regulatory text, tenant facts, and AI recommendations.
+- **Privacy RAG (PRAG) & Dual-Rail Reasoning:** Combines deterministic Indian PII redaction (`PAN`, `AADHAAR` with Verhoeff checksum + dot/space/hyphen formats, `ACCOUNT_ID` fallback for sensitive 12-digit context, `IFSC`, `BANK_ACCOUNT` incl. `"account number is ..."`, context-scoped `DOB`, oddly grouped `PHONE`, `EMAIL`, `UPI`) with optional Microsoft Presidio NER, deny-by-default policy-based access control, required `PRAG_REDACTION_SECRET` (fail-closed startup), and strict separation between regulatory text, tenant facts, and AI recommendations.
+- **Independent Multi-Model LLM Runtime (`app/llm_runtime.py`):** Uses distinct live defaults for generation (`nvidia/nemotron-3.5-lightning-30b-a3b`) and verification (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`), enforces `VERIFIER_MODEL != NEMOTRON_MODEL`, logs structured token/latency telemetry, caches only canonical regulatory inputs (`contains_tenant_data=False`), reuses clients with exponential backoff, and batches claim verification.
 - **KYC / V-CIP / AML Intelligence:** V-CIP control checks, risk-based periodic review scheduling, PMLA-aligned AML scenarios, sanctions list normalization (`OpenSanctions`, `UN`, `OFAC`, `UAPA`), drift detection, and case files.
 - **Continuous Vendor Risk:** Factor-attributed risk scoring for LSPs, digital lending apps, cloud providers, collections agencies, and KYC vendors (data localization, attestation validity/expiry, and encryption checks).
 - **Atlas Brownfield Intake:** Ingests existing spreadsheets, SOPs, PDFs, and legacy records into draft graph mappings with confidence scores and mandatory human review.
@@ -173,6 +174,7 @@ Every endpoint (except `/health`, the static `/console` shell, and dev-only docs
 - **Multi-Tenant Isolation:** Tenant-bound API keys (never trusting `X-Tenant-ID`), application-level filtering, and native **PostgreSQL Row-Level Security (RLS)** policies (`alembic/versions/0012_postgres_rls_policies.py`).
 - **Human Authentication (OIDC/MFA):** HTTPS-only, TTL-cached JWKS verification supporting Keycloak, Auth0, and Microsoft Entra ID (`app/oidc_auth.py`), with MFA claim checks and role-to-scope RBAC.
 - **Hardened Ingestion & Containers:** HTTPS domain allowlists with per-hop SSRF/DNS validation, `defusedxml`, PDF page/pixel/OCR timeout caps, atomic write-once storage with SHA-256 verification, JSON-only Celery serialization, sliding-window rate limiting (memory or Redis), non-root container (`10001:10001`), read-only rootfs, and dropped Linux capabilities.
+- **Automated Security & Integration CI:** Every commit to `main` is verified against live `postgres:16-alpine` and `redis:7-alpine` integration tests as well as SAST, SCA, secret, Dockerfile, and container vulnerability scanning (Bandit, Semgrep, `pip-audit`, Gitleaks, Hadolint, and Trivy) with hash-pinned dependencies (`requirements.lock`) and zero open Dependabot alerts.
 - **Four Sovereign Deployment Tiers (`app/sovereign/`):**
   - **Complyr Cloud:** India-resident hosted tier for fast onboarding.
   - **India VPC:** Customer-owned AWS/Azure/GCP India region (`ap-south-1`, `ap-south-2`).
@@ -225,16 +227,16 @@ python tests/fuzz_pdf_parser.py
 ## 10. Repository Structure
 
 ```text
-app/                  FastAPI API, auth, security, ingestion, Obligation Graph, PRAG, exports,
-                      KYC/AML, vendor risk, Atlas intake, Market Standard, Assurance Portal,
+app/                  FastAPI API, auth, security, ingestion, LLM runtime, Obligation Graph, PRAG,
+                      exports, KYC/AML, vendor risk, Atlas intake, Market Standard, Assurance Portal,
                       sovereign tiers, connectors, Shadow Run, console, alerts, metrics, evals
 Applicability-Agent/  NBFC applicability & impact analysis sidecar service
 compliance/           On-demand compliance check orchestration
 regulatory/           Persistent Regulation API & SQLAlchemy repositories
 orchestration/        Two-tier LangGraph orchestration & PostgreSQL persistence
-verifier_agent/       Grounded-or-silent claim verification agent
+verifier_agent/       Grounded-or-silent claim verification agent (batched entailment)
 team3_remediation/    Remediation planning, closure & human review workflows
-alembic/              Database migrations (0001_initial_schema -> 0012_postgres_rls_policies)
+alembic/              Database migrations (0001_initial_schema -> 0013_market_standard_assurance)
 sdk/                  Python (sdk/python/) & JS/TS (sdk/js/) single-API-key SDKs
 console-spa/          React/TypeScript dark-mode Console SPA
 deploy/               Terraform IaC, PostgreSQL role SQL, Prometheus & Alertmanager configs
@@ -242,6 +244,12 @@ scripts/              Dependency locking, backup verification & feed smoke check
 tests/                Unit, integration, security, eval, acceptance & fuzzing suites
 .github/workflows/    Security scanning & live PostgreSQL/Redis integration CI
 ```
+
+## 11. Current Limitations & Roadmap
+
+- **Free-text person names:** Context-scoped dates of birth (`DOB`, `date of birth`, `born on`) are redacted by regex without touching regulatory dates. Free-text person names pass through in default regex-only mode (`PRAG_NER_ENABLED=false`); enable `--target ner` (`PRAG_NER_ENABLED=true`) for Presidio `PERSON`/`LOCATION` redaction.
+- **External integrations:** Live `fatf_updates` and `mca_notifications` return HTTP `403` to automated clients; `6/8` opt-in feeds are live (`rbi_faqs`, `rbi_draft_directions`, `rbi_press_releases`, `pmla_fiu_ind`, `dpdp_meity`, `sebi_circulars`). Wire-level OAuth/API clients for customer-selected connectors (§8.5) and live OpenSanctions/UN/OFAC/UAPA delta feeds require vendor credentials.
+- **Production deployment:** Apply `deploy/terraform/` in AWS `ap-south-1`/`ap-south-2`, connect a live OIDC/MFA provider, and complete independent VAPT, SOC 2 Type II / ISO 27001, and Indian compliance-counsel sign-off.
 
 ---
 

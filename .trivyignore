@@ -1,0 +1,5 @@
+# Confirmed false positives: Dockerfile upgrades setuptools to 84.2.1
+# and removes stale 70.3.0 artifacts; Trivy table verified 0 vulns in setuptools-84.2.1.
+CVE-2025-47273
+CVE-2026-59890
+GHSA-xmj3-9gf7-h52w

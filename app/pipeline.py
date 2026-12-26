@@ -64,6 +64,8 @@ def run_compliance_pipeline(document_id: int, version_id: int, tenant_id: str = 
 
     diff_job_id = None
     diff_items = []
+    diff_model_used = None
+    used_heuristic_fallback = False
     verification_id = None
 
     try:
@@ -72,6 +74,17 @@ def run_compliance_pipeline(document_id: int, version_id: int, tenant_id: str = 
             with SessionLocal() as session:
                 job = execute_semantic_diff(session, prev_version.id, version_id)
                 diff_job_id = job.id
+                diff_model_used = job.model_used
+                used_heuristic_fallback = job.model_used in {
+                    "deterministic_heuristic_parser",
+                    "mixed_model_and_heuristic",
+                }
+                if used_heuristic_fallback:
+                    logger.warning(
+                        "Pipeline run %s: semantic diff used heuristic fallback (model_used=%s).",
+                        run_id,
+                        job.model_used,
+                    )
                 diff_items = list(job.items)
 
         # 2. Verifier Agent (grounded or silent)
@@ -97,10 +110,17 @@ def run_compliance_pipeline(document_id: int, version_id: int, tenant_id: str = 
             if diff_items
             else f"Ingested regulatory update '{doc.title}' (version {version_id})."
         )
+        verifier_llm = NemotronLLMClient(
+            api_key=settings.verifier_api_key,
+            base_url=settings.verifier_base_url,
+            model_name=settings.verifier_model,
+            generator_model=settings.nemotron_model,
+            enforce_separation=True,
+        )
         verifier = VerifierAgent(
             corpus=PostgresCorpusRepo(),
             graph=PostgresTenantGraphRepo(),
-            llm=NemotronLLMClient(),
+            llm=verifier_llm,
             store=PostgresVerificationStore(),
         )
         verify_req = VerifyRequest(
@@ -110,11 +130,25 @@ def run_compliance_pipeline(document_id: int, version_id: int, tenant_id: str = 
             context={"source_text": (version.normalized_text or "")[:4000]},
         )
         # Skip LLM claim decomposition if no API key is configured; deterministic checks always run.
+        skip_claims = not _has_real_nvidia_key()
+        if skip_claims:
+            used_heuristic_fallback = True
+            logger.warning(
+                "Pipeline run %s: verifier claim LLM skipped (NVIDIA_API_KEY not configured); "
+                "running deterministic checks only.",
+                run_id,
+            )
         ver_result = asyncio.run(
-            verifier.verify(verify_req, tenant_id=tenant_id, skip_claims=not _has_real_nvidia_key())
+            verifier.verify(verify_req, tenant_id=tenant_id, skip_claims=skip_claims)
         )
         if verifier.store:
             verification_id = asyncio.run(verifier.store.save(tenant_id, verify_req, ver_result))
+
+        analysis_meta = {
+            "diff_model_used": diff_model_used,
+            "verifier_model_used": verifier_llm.model_name if not skip_claims else "deterministic_checks_only",
+            "used_heuristic_fallback": used_heuristic_fallback,
+        }
 
         with SessionLocal() as session:
             rec = session.get(PipelineRunRecord, run_id)
@@ -131,6 +165,9 @@ def run_compliance_pipeline(document_id: int, version_id: int, tenant_id: str = 
             "document_id": document_id,
             "version_id": version_id,
             "diff_job_id": diff_job_id,
+            "diff_model_used": analysis_meta["diff_model_used"],
+            "verifier_model_used": analysis_meta["verifier_model_used"],
+            "used_heuristic_fallback": used_heuristic_fallback,
             "verification_id": verification_id,
         }
     except Exception as exc:
