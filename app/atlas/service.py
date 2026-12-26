@@ -36,11 +36,16 @@ class AtlasService:
         self.sf, self.notifier = session_factory, notifier
         self.vault = AuditVaultService(session_factory)
 
+    def _open_tenant_session(self, tenant_id: str):
+        from app.db import tenant_session
+
+        return tenant_session(tenant_id, session_factory=self.sf)
+
     def submit(self, tenant_id, filename, source_kind, content):
         validate_upload(filename, content)
         content_hash = hashlib.sha256(content).hexdigest()
         key = digest([content_hash, filename, source_kind, PARSER_VERSION])
-        with self.sf() as session:
+        with self._open_tenant_session(tenant_id) as session:
             existing = session.scalar(select(AtlasImport).where(AtlasImport.tenant_id == tenant_id,
                                                                AtlasImport.import_key == key))
             if existing:
@@ -97,14 +102,14 @@ class AtlasService:
         return result
 
     def imports(self, tenant_id, limit=50):
-        with self.sf() as session:
+        with self._open_tenant_session(tenant_id) as session:
             rows = session.scalars(select(AtlasImport).where(AtlasImport.tenant_id == tenant_id)
                 .order_by(AtlasImport.created_at.desc()).limit(limit)).all()
             counts = self._review_counts(session, tenant_id, [row.import_id for row in rows])
             return [self._import(row, counts.get(row.import_id)) for row in rows]
 
     def get_import(self, tenant_id, import_id):
-        with self.sf() as session:
+        with self._open_tenant_session(tenant_id) as session:
             row = session.get(AtlasImport, import_id)
             if row is None or row.tenant_id != tenant_id:
                 raise KeyError("Atlas import not found")
@@ -112,7 +117,7 @@ class AtlasService:
             return self._import(row, counts.get(import_id))
 
     def retry_import(self, tenant_id, import_id, *, actor_id=None):
-        with self.sf() as session:
+        with self._open_tenant_session(tenant_id) as session:
             row = session.scalar(select(AtlasImport).where(AtlasImport.import_id == import_id,
                 AtlasImport.tenant_id == tenant_id).with_for_update())
             if row is None:
@@ -150,7 +155,7 @@ class AtlasService:
             records = parse_document(filename, content, _redactor)
             if not records or sum(len(json.dumps(r)) for r in records) > MAX_TEXT:
                 raise ValueError("No extractable content or candidate output exceeds safe text limit")
-            with self.sf() as session:
+            with self._open_tenant_session(tenant_id) as session:
                 row = session.scalar(select(AtlasImport).where(AtlasImport.import_id == import_id).with_for_update())
                 if row.lease_token != token:
                     return True
@@ -178,7 +183,7 @@ class AtlasService:
                 session.commit()
         except Exception as exc:
             logger.warning("Atlas parse failed import=%s type=%s", import_id, type(exc).__name__)
-            with self.sf() as session:
+            with self._open_tenant_session(tenant_id) as session:
                 row = session.scalar(select(AtlasImport).where(AtlasImport.import_id == import_id).with_for_update())
                 if row.lease_token == token:
                     row.status, row.lease_token, row.lease_until = "FAILED", None, None
@@ -191,7 +196,7 @@ class AtlasService:
 
     def mappings(self, tenant_id, import_id, *, limit=100, offset=0):
         self.get_import(tenant_id, import_id)
-        with self.sf() as session:
+        with self._open_tenant_session(tenant_id) as session:
             rows = session.scalars(select(AtlasMapping).where(AtlasMapping.tenant_id == tenant_id,
                 AtlasMapping.import_id == import_id).order_by(func.length(AtlasMapping.mapping_id),
                 AtlasMapping.mapping_id).limit(limit).offset(offset)).all()
@@ -204,7 +209,7 @@ class AtlasService:
         ids = [decision["mapping_id"] for decision in decisions]
         if not confirmed or not reviewer_name.strip() or not actor_id or len(ids) != len(set(ids)) or not ids:
             raise ValueError("Authenticated actor and unique, nonempty mapping selection required")
-        with self.sf() as session:
+        with self._open_tenant_session(tenant_id) as session:
             rows = session.scalars(select(AtlasMapping).where(AtlasMapping.tenant_id == tenant_id,
                 AtlasMapping.import_id == import_id, AtlasMapping.mapping_id.in_(ids)).order_by(
                 AtlasMapping.mapping_id).with_for_update()).all()
@@ -256,7 +261,7 @@ class AtlasService:
 
     def approved_graph(self, tenant_id, import_id, *, limit=500, offset=0):
         self.get_import(tenant_id, import_id)
-        with self.sf() as session:
+        with self._open_tenant_session(tenant_id) as session:
             scoped = (GraphNode.tenant_id == tenant_id,
                       GraphNode.attributes["atlas_import_id"].as_string() == import_id)
             total = session.scalar(select(func.count()).select_from(GraphNode).where(*scoped))

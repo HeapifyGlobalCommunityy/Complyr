@@ -122,6 +122,9 @@ def _validate_tenant_and_workflow(tenant_id: str, workflow_id: str | None = None
 def _acquire_pg_advisory_lock(session: Any, tenant_id: str, workflow_id: str) -> None:
     bind = session.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
+        from app.db import set_tenant_context
+
+        set_tenant_context(session, tenant_id)
         session.execute(
             text("SELECT pg_advisory_xact_lock(hashtext(CAST(:tid AS text)), hashtext(CAST(:wid AS text)))"),
             {"tid": tenant_id, "wid": workflow_id},
@@ -212,6 +215,9 @@ class AuditVaultService:
         for attempt in range(_MAX_SEQ_RETRIES):
             with self._write_lock:
                 with session_factory() as session:
+                    from app.db import set_tenant_context
+
+                    set_tenant_context(session, tenant_id)
                     try:
                         result_dict = self.record_event_in_session(
                             session, tenant_id=tenant_id, workflow_id=workflow_id,
@@ -290,6 +296,9 @@ class AuditVaultService:
         _validate_tenant_and_workflow(tenant_id, workflow_id)
         session_factory = self._get_session_factory()
         with session_factory() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             stmt = select(AuditEvidenceEntry).where(AuditEvidenceEntry.tenant_id == tenant_id)
             if workflow_id is not None:
                 stmt = stmt.where(AuditEvidenceEntry.workflow_id == workflow_id)
@@ -489,6 +498,9 @@ class AuditVaultService:
 
         session_factory = self._get_session_factory()
         with session_factory() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             result, _ = self._verify_chain_in_session(
                 session,
                 tenant_id=tenant_id,
@@ -513,6 +525,9 @@ class AuditVaultService:
 
         with self._write_lock:
             with session_factory() as session:
+                from app.db import set_tenant_context
+
+                set_tenant_context(session, tenant_id)
                 _acquire_pg_advisory_lock(session, tenant_id, workflow_id)
 
                 chain_status, workflows = self._verify_chain_in_session(
@@ -644,6 +659,9 @@ class AuditVaultService:
         _validate_tenant_and_workflow(tenant_id)
         session_factory = self._get_session_factory()
         with session_factory() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             pack = session.scalar(
                 select(AuditEvidencePack).where(
                     AuditEvidencePack.pack_id == pack_id,
@@ -665,6 +683,9 @@ class AuditVaultService:
         _validate_tenant_and_workflow(tenant_id, workflow_id)
         session_factory = self._get_session_factory()
         with session_factory() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             pack = session.scalar(
                 select(AuditEvidencePack)
                 .where(
@@ -684,6 +705,9 @@ class AuditVaultService:
         _validate_tenant_and_workflow(tenant_id)
         session_factory = self._get_session_factory()
         with session_factory() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             pack = session.scalar(
                 select(AuditEvidencePack).where(
                     AuditEvidencePack.pack_id == pack_id,
