@@ -154,3 +154,31 @@ def test_f11_validate_runtime_config_fails_closed_in_production(monkeypatch):
     monkeypatch.setenv("COMPLYR_ENV", "development")
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://complyr:change-this-local-password@localhost:5432/complyr")
     validate_runtime_config()
+
+
+def test_f09_redis_regulatory_llm_cache_and_tenant_bypass():
+    from app.llm_runtime import RedisRegulatoryLLMCache
+
+    store: dict[str, bytes] = {}
+
+    class _FakeRedis:
+        def get(self, key: str):
+            return store.get(key)
+
+        def setex(self, key: str, _ttl: int, value: str):
+            store[key] = value.encode("utf-8")
+
+    cache = RedisRegulatoryLLMCache.__new__(RedisRegulatoryLLMCache)
+    cache.ttl_seconds = 60
+    cache.prefix = "complyr:llm:reg:"
+    cache._client = _FakeRedis()
+
+    # Tenant data MUST NEVER be read from or written to the shared Redis cache.
+    assert cache.set("k-tenant", {"secret": "x"}, contains_tenant_data=True) is False
+    assert cache.get("k-tenant", contains_tenant_data=True) == (False, None)
+    assert store == {}
+
+    # Canonical regulatory outputs round-trip cleanly across replicas.
+    assert cache.set("k-reg", {"changes": [1, 2]}, contains_tenant_data=False) is True
+    assert cache.get("k-reg", contains_tenant_data=False) == (True, {"changes": [1, 2]})
+    assert cache.get("k-reg", contains_tenant_data=True) == (False, None)
