@@ -21,8 +21,7 @@ from .models import AtlasImport, AtlasMapping
 from .parsers import MAX_TEXT, PARSER_VERSION, parse_document, validate_upload
 
 logger = logging.getLogger(__name__)
-_redactor = PIIRedactor(os.getenv("PRAG_REDACTION_SECRET") or secrets.token_hex(32),
-                        ner_backend=build_default_ner_backend())
+_redactor = PIIRedactor.from_env(ner_backend=build_default_ner_backend())
 
 
 def digest(value):

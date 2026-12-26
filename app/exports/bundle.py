@@ -186,7 +186,7 @@ def create_export_bundle(
 
     now = datetime.now(timezone.utc)
     export_id = f"EXP-{uuid.uuid4().hex[:12].upper()}"
-    active_redactor = redactor or PIIRedactor()
+    active_redactor = redactor or PIIRedactor.from_env()
 
     with session_factory() as session:
         regulations = [

@@ -138,14 +138,14 @@ def test_redactor_masks_all_indian_pii_categories_deterministically():
     red = PIIRedactor(secret_key="test-secret")
     raw = (
         "Borrower email alice@example.com phone +91 9876543210 PAN ABCDE1234F "
-        "Aadhaar 2345 6789 0123 IFSC HDFC0001234 account 123456789012 UPI alice@okhdfcbank"
+        "Aadhaar 2345 6789 0124 IFSC HDFC0001234 account 123456789012 UPI alice@okhdfcbank"
     )
     res1 = red.redact(raw)
     res2 = red.redact(raw)
 
     assert res1.redacted_text == res2.redacted_text  # deterministic HMAC tokens
     assert res1.had_pii is True
-    for leaked in ["alice@example.com", "9876543210", "ABCDE1234F", "2345 6789 0123", "HDFC0001234", "123456789012", "alice@okhdfcbank"]:
+    for leaked in ["alice@example.com", "9876543210", "ABCDE1234F", "2345 6789 0124", "HDFC0001234", "123456789012", "alice@okhdfcbank"]:
         assert leaked not in res1.redacted_text
     assert res1.counts.get("EMAIL") == 1
     assert res1.counts.get("PAN") == 1
@@ -157,7 +157,7 @@ def test_redactor_masks_all_indian_pii_categories_deterministically():
 
 
 def test_redactor_empty_and_clean_text_boundaries():
-    red = PIIRedactor()
+    red = PIIRedactor(secret_key="test-secret")
     assert red.redact("").redacted_text == ""
     assert red.redact("").had_pii is False
     clean = "RBI Master Direction on KYC applies to Middle Layer NBFCs."

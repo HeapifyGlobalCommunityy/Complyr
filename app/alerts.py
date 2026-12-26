@@ -94,7 +94,7 @@ class WebhookAlertChannel:
         self.name = name
         self._url = validate_source_url(webhook_url, allowed_domains=allowed_domains, resolve_dns=resolve_dns)
         self._builder = payload_builder
-        self._redactor = redactor or PIIRedactor()
+        self._redactor = redactor or PIIRedactor.from_env()
         self._client = client
 
     def send_alert(self, alert: ComplianceAlert) -> bool:

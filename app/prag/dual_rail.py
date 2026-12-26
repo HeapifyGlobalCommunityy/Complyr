@@ -169,7 +169,7 @@ class DualRailPipeline:
         self._retriever = retriever
         self._verifier = verifier
         self._backend = backend or GroundedDeterministicBackend()
-        self._redactor = redactor or PIIRedactor()
+        self._redactor = redactor or PIIRedactor.from_env()
 
     async def run(
         self,

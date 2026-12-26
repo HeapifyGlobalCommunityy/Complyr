@@ -27,8 +27,7 @@ from .retriever import PostgresRegulatoryCorpusSource, SegregatedRetriever
 
 router = APIRouter(prefix="/v1/prag", tags=["Privacy RAG & Dual-Rail"])
 
-_default_redactor = PIIRedactor(
-    secret_key=os.getenv("PRAG_REDACTION_SECRET") or secrets.token_hex(32),
+_default_redactor = PIIRedactor.from_env(
     ner_backend=build_default_ner_backend(),
     ner_min_score=float(os.getenv("PRAG_NER_MIN_SCORE", "0.55")),
 )
