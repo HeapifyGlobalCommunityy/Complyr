@@ -29,7 +29,10 @@ from app.auth import create_tenant_key  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import _ALEMBIC_INI, _PROJECT_ROOT  # noqa: E402
 import app.main as main_app  # noqa: E402
-from app.models import Document, DocumentVersion, RemediationDecisionRecord  # noqa: E402
+import app.db  # noqa: E402
+import app.pipeline as pipeline  # noqa: E402
+from app.models import (Document, DocumentVersion, PipelineRunRecord, RemediationDecisionRecord,  # noqa: E402
+                        RemediationPlanRecord, TextChunk)
 from team3_remediation import api as remediation_api  # noqa: E402
 from team3_remediation import store  # noqa: E402
 from team3_remediation.remediation_agent import RemediationAgent  # noqa: E402
@@ -180,6 +183,7 @@ def test_pipeline_trigger_validates_document_and_version(test_session, monkeypat
         session.commit()
 
     queued = []
+    monkeypatch.setattr(auth_middleware, "SessionLocal", test_session)
     monkeypatch.setattr(main_app, "SessionLocal", test_session)
     monkeypatch.setattr(main_app.celery_app, "send_task",
                         lambda name, args: queued.append(args) or type("Task", (), {"id": "t-1"})())
@@ -199,3 +203,41 @@ def test_pipeline_trigger_validates_document_and_version(test_session, monkeypat
     assert queued == []
     assert trigger(doc_a.id, ver_a.id) == 202
     assert queued == [[doc_a.id, ver_a.id, "tenant-pipe"]]
+
+
+# ---------- Phase 3 item 11: pipeline never drafts remediation from an assumed profile ----------
+def test_pipeline_does_not_create_remediation_without_a_real_profile(test_session, monkeypatch):
+    with test_session() as session:
+        doc = Document(source_url="https://rbi.org.in/p.pdf", source_page_url="https://rbi.org.in",
+                       source_name="test", title="Digital Lending Directions")
+        session.add(doc)
+        session.flush()
+        # Two versions with a real obligation change, so the diff finds items (old code then faked a plan).
+        texts = ["The regulated entity may maintain evidence of LSP due diligence.",
+                 "The regulated entity shall maintain evidence of LSP due diligence within 30 days."]
+        for i, text in enumerate(texts):
+            ver = DocumentVersion(document_id=doc.id, sha256=str(i) * 64, object_key=f"p{i}.pdf", normalized_text=text)
+            session.add(ver)
+            session.flush()
+            session.add(TextChunk(version_id=ver.id, page_number=1, char_start=0, char_end=len(text), content=text))
+        session.commit()
+        plans_before = session.scalar(select(func.count()).select_from(RemediationPlanRecord))
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("pipeline must not call the Applicability service")
+
+    monkeypatch.setattr(pipeline, "SessionLocal", test_session)
+    monkeypatch.setattr(app.db, "SessionLocal", test_session)  # verifier's Postgres ports import it lazily
+    monkeypatch.setattr(pipeline, "_has_real_nvidia_key", lambda: False)
+    monkeypatch.setattr("httpx.Client", no_network)
+
+    result = pipeline.run_compliance_pipeline(doc.id, ver.id, tenant_id="tenant-a")
+
+    assert result["status"] == "COMPLETED"
+    assert result["verification_id"] is not None
+    assert result["diff_job_id"] is not None  # the change was detected...
+    with test_session() as session:
+        run = session.get(PipelineRunRecord, result["pipeline_run_id"])
+        assert run.status == "COMPLETED" and run.tenant_id == "tenant-a" and run.remediation_id is None
+        assert session.scalar(select(func.count()).select_from(RemediationPlanRecord)) == plans_before  # ...but no fake plan
+    assert "remediation_id" not in result
