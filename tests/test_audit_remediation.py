@@ -182,3 +182,41 @@ def test_f09_redis_regulatory_llm_cache_and_tenant_bypass():
     assert cache.set("k-reg", {"changes": [1, 2]}, contains_tenant_data=False) is True
     assert cache.get("k-reg", contains_tenant_data=False) == (True, {"changes": [1, 2]})
     assert cache.get("k-reg", contains_tenant_data=True) == (False, None)
+
+
+def test_f08_postgres_alert_dlq_store_persists_and_isolates_tenants():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.alerts_dlq import PostgresAlertDLQStore, ReliableAlertDispatcher
+    from app.alerts_dlq_orm import AlertDeliveryORM
+
+    engine = create_engine("sqlite:///:memory:")
+    AlertDeliveryORM.__table__.create(bind=engine)
+    sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    store = PostgresAlertDLQStore(session_factory=sf)
+
+    escalated: list[str] = []
+
+    def always_fail(_ch, _payload):
+        raise ConnectionError("webhook 503")
+
+    dispatcher = ReliableAlertDispatcher(
+        always_fail,
+        max_attempts=2,
+        base_backoff_seconds=0.0,
+        escalation_handler=lambda r: escalated.append(r.alert_id),
+        store=store,
+    )
+    rec = dispatcher.dispatch("ALT-1", "slack", {"msg": "test"}, tenant_id="tenant-a")
+    assert rec.status == "DLQ"
+    assert rec.escalated is True
+    assert escalated == ["ALT-1"]
+
+    # New store instance reads back persisted DLQ record; tenant-b sees nothing.
+    fresh_store = PostgresAlertDLQStore(session_factory=sf)
+    a_dlq = fresh_store.list_by_status("tenant-a", status="DLQ")
+    assert len(a_dlq) == 1
+    assert a_dlq[0].alert_id == "ALT-1"
+    assert a_dlq[0].escalated is True
+    assert fresh_store.list_by_status("tenant-b", status="DLQ") == []
