@@ -79,11 +79,12 @@
     - `67c205d` Migrated Market Standard (`app/market_standard/`) and Assurance Portal (`app/assurance_portal/`) to PostgreSQL (`orm_models.py`, `pg_service.py`, Alembic `0013_market_standard_assurance.py` with RLS on Assurance tables, `tests/test_ms_and_assurance_pg.py`) and wired `trivyignores: .trivyignore` in `.github/workflows/security.yml`.
     - `5fea289` Added phantom `setuptools 70.3.0` entries (`CVE-2026-59890`, `GHSA-xmj3-9gf7-h52w`; image runs `setuptools-84.2.1`) to `.trivyignore` and `limit-severities-for-sarif: true` in `.github/workflows/security.yml`, turning **both** `Security Checks` and `Integration Tests` green on `main` (`0` Dependabot alerts).
     - `c177c52` Merged **PR #15** (`feature/db-business-logic-phase3`): pipeline runs tenant-independent stages only (Diff → Verifier), propagating real `confidence_score` into `RemediationAdapter`.
-  - **Audit Remediation Branch (`fix/audit-remediation`, local — NOT pushed):**
+  - **PR #17 — Audit Remediation (`853c3c7`, merged into `main` & branch deleted):**
     - `7513509` F-01/F-03 (Assurance grant tenant match + `X-Assurance-Token` header), F-02 (`set_tenant_context()`), F-04 (rate-limiter logging + `RATE_LIMIT_FAIL_CLOSED`), F-05 (Unicode NFKC + zero-width/bidi stripping before PII redaction), F-07 (outermost `security_headers` middleware), F-11 (`validate_runtime_config()`).
     - `9fb89b7`–`2ca84eb` Migration `0014_extended_rls_policies`, `tenant_session()` helper, env-configurable DB pooling, startup `validate_runtime_config()`, F-06 NER-disabled warning, and RLS wiring across Assurance Portal, Obligation Graph, Atlas Intake, Audit Vault, `regulatory/pg_repositories.py`, and `team3_remediation/store.py`.
     - `818878c`–`4a615ab` `RedisRegulatoryLLMCache` with strict tenant-data bypass (F-09), Alert DLQ PostgreSQL persistence (`0015`, F-08), KYC case-file PostgreSQL persistence (`0016`, F-08), and Vendor RLS wiring.
-    - Verified locally: **`152 passed in 4.16s`** across 21 host-compatible test files (`0 failed`).
+    - `620ba03`–`e9f1beb` Live PostgreSQL CI fixes: `EXISTS` join RLS policy on `remediation_decisions` (no direct `tenant_id` column) and updated `tests/test_audit_vault.py` advisory-lock assertion to verify both `set_config` and `pg_advisory_xact_lock`.
+    - Verified: **`152 passed`** locally across 21 host-compatible test files + **all GitHub Actions checks green on `main` (`853c3c7`)**.
 
 ---
 
@@ -123,10 +124,10 @@ Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static she
 
 ## 5. Verified Test Matrix
 
-**GitHub Actions CI on `main` (`5fea289`):**
-- `Security Checks` (`51986750870`): **`success`** (Bandit, Semgrep, `pip-audit`, Hadolint, Gitleaks, Trivy `container-scan`)
-- `Integration Tests (PostgreSQL + Redis + Docker)` (`51986750873`): **`success`**
-- Dependabot open alerts: **`0`**
+**GitHub Actions CI on `main` (`853c3c7`):**
+- `Integration Tests (PostgreSQL + Redis + Docker)` (`52050976656`): **`success`**
+- `Security Checks` (`52050976727`): **`success`** (Bandit, Semgrep, `pip-audit`, Hadolint, Gitleaks, Trivy `container-scan`)
+- Open PRs: **`0`** | Open Dependabot alerts: **`0`** | Source `TODO`/`FIXME` markers: **`0`**
 
 **Host Python (`Python 3.13.3`, SQLite/mocks):**
 - Full host-compatible suite (`300` base + `4` production hardening + `3` cloud/observability + `6` enterprise additions + `6` AI evals/industry controls + `3` remaining spec depth): **`322 passed, 1 skipped, 0 failed`**
@@ -149,13 +150,15 @@ Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static she
 
 ---
 
-## 6. Remaining External Execution Checklist
+## 6. Remaining External Execution & Pilot-Readiness Checklist
 
-All engineering, persistence (`0013`), Dependabot (`0` alerts), and CI items (`Security Checks` + `Integration Tests` green on `main` at `5fea289`) are complete and removed from this checklist. Only items requiring external credentials, cloud provisioning, or independent/legal sign-off remain:
+All code-level audit remediations (`0014`–`0016`, RLS wiring, PR #15 & PR #17), Dependabot (`0` alerts), and CI checks (`Security Checks` + `Integration Tests` green on `main` at `853c3c7`) are complete and removed from this checklist. What remains requires live infrastructure, load testing, external credentials, or independent/legal sign-off before a real-data NBFC pilot:
 
+- [ ] **Live scale & chaos testing (Step 6):** Run load, stress, spike, and soak tests (100 / 500 / 1,000 concurrent users across multiple tenants) against a staging Docker/Kubernetes stack with PgBouncer, `RATE_LIMIT_BACKEND=redis`, `LLM_CACHE_BACKEND=redis`, and S3 WORM storage; also run live `complyr_app` (non-owner) RLS verification and prompt-injection / PDF-bomb fuzz testing.
 - [ ] **Live NVIDIA LLM verification & benchmarking:** run completion smoke test, latency, and token measurement with real `NVIDIA_API_KEY` against `nvidia/nemotron-3.5-lightning-30b-a3b` and `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`.
-- [ ] **Benchmark Presidio NER accuracy:** evaluate `docker build --target ner` on Indian transliterated names/addresses.
-- [ ] **Provision AWS India infrastructure:** run `terraform init && terraform apply` inside `deploy/terraform/` (`ap-south-1` / `ap-south-2`), populate Secrets Manager/Vault, and run `deploy/postgres/init-roles.sql`.
+- [ ] **Benchmark Presidio NER accuracy (F-06):** evaluate `docker build --target ner` on Indian transliterated names, street addresses, and Devanagari PII.
+- [ ] **DPDP retention & erasure policy (F-10):** formalize automated erasure vs statutory retention exceptions so raw PII never enters immutable audit vaults.
+- [ ] **Provision AWS India infrastructure:** run `terraform init && terraform apply` inside `deploy/terraform/` (`ap-south-1` / `ap-south-2`), populate Secrets Manager/Vault, run `deploy/postgres/init-roles.sql`, and configure NIC/NPL NTP time sync + 6-hour CERT-In incident playbook.
 - [ ] **Connect live IdP (OIDC + MFA):** configure Keycloak, Auth0, or Microsoft Entra ID and set `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `JWKS_URL`.
 - [ ] **Handle blocked opt-in feeds:** `6/8` live (`rbi_faqs`, `rbi_draft_directions`, `rbi_press_releases`, `pmla_fiu_ind`, `dpdp_meity`, `sebi_circulars`); `fatf_updates` and `mca_notifications` returned HTTP `403`.
 - [ ] **Connect live sanctions & priority connectors:** ingest live OpenSanctions/UN/OFAC/UAPA deltas into `app/kyc/sanctions_feed.py` and implement wire-level OAuth/API clients for customer-selected connectors (§8.5).
