@@ -8,7 +8,7 @@ from sqlalchemy import desc, func, select
 
 from app.auth_middleware import api_docs_enabled, authenticate_scoped_request
 from app.celery_app import celery_app
-from app.config import settings
+from app.config import settings, validate_runtime_config
 from app.db import SessionLocal, init_db
 from app.models import Document, DocumentVersion, IngestionFailure, PipelineRunRecord, TextChunk
 from app.semantic_diff.router import router as semantic_diff_router
@@ -57,6 +57,7 @@ _RATE_LIMITER = build_default_limiter()
 
 @asynccontextmanager
 async def lifespan(fastapi_app: FastAPI):
+    validate_runtime_config()
     init_db()
     orchestration_service = OrchestrationService()
     fastapi_app.state.orchestration_service = orchestration_service
@@ -100,11 +101,6 @@ app = FastAPI(
 
 
 @app.middleware("http")
-async def security_headers(request: Request, call_next):
-    return await security_headers_middleware(request, call_next)
-
-
-@app.middleware("http")
 async def prometheus_metrics(request: Request, call_next):
     return await metrics_middleware(request, call_next)
 
@@ -121,6 +117,12 @@ async def api_key_authentication(request: Request, call_next):
     request.state.request_id = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex[:12]}"
     # The auth middleware supplies tenant identity and scopes from the API key.
     return await authenticate_scoped_request(request, call_next)
+
+
+# Registered last so Starlette executes it outermost (covers 401/403/429 responses too).
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    return await security_headers_middleware(request, call_next)
 
 
 def _error_code(status_code: int) -> str:

@@ -100,6 +100,64 @@ class RegulatoryLLMCache:
             self.misses = 0
 
 
+class RedisRegulatoryLLMCache:
+    """Shared multi-replica cache strictly for canonical regulatory-only LLM outputs.
+
+    Enforces the exact same invariant as ``RegulatoryLLMCache``: calls with
+    ``contains_tenant_data=True`` ALWAYS bypass both reads and writes.
+    """
+
+    def __init__(self, redis_url: str, *, ttl_seconds: int = 3600, prefix: str = "complyr:llm:reg:") -> None:
+        import redis  # lazy import so host runs without redis keep working
+
+        self.ttl_seconds = max(1, int(ttl_seconds))
+        self.prefix = prefix
+        self._client = redis.Redis.from_url(redis_url, socket_connect_timeout=1, socket_timeout=1)
+
+    def get(self, key: str, *, contains_tenant_data: bool = False) -> tuple[bool, Any]:
+        if contains_tenant_data:
+            return False, None
+        try:
+            raw = self._client.get(f"{self.prefix}{key}")
+            if raw is None:
+                return False, None
+            return True, json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
+        except Exception as exc:
+            logger.warning("Redis LLM cache read failed (%s); treating as cache miss.", type(exc).__name__)
+            return False, None
+
+    def set(self, key: str, value: Any, *, contains_tenant_data: bool = False) -> bool:
+        if contains_tenant_data:
+            return False
+        try:
+            payload = json.dumps(value, sort_keys=True)
+            self._client.setex(f"{self.prefix}{key}", self.ttl_seconds, payload)
+            return True
+        except Exception as exc:
+            logger.warning("Redis LLM cache write failed (%s).", type(exc).__name__)
+            return False
+
+
+def build_regulatory_llm_cache(
+    *, max_entries: int = 2048, ttl_seconds: int = 3600
+) -> RegulatoryLLMCache | RedisRegulatoryLLMCache:
+    """Use Redis when ``LLM_CACHE_BACKEND=redis`` and ``REDIS_URL`` is reachable; else local LRU."""
+    import os
+
+    redis_url = os.getenv("REDIS_URL", "").strip()
+    if redis_url and os.getenv("LLM_CACHE_BACKEND", "memory").strip().lower() == "redis":
+        try:
+            cache = RedisRegulatoryLLMCache(redis_url, ttl_seconds=ttl_seconds)
+            cache._client.ping()
+            return cache
+        except Exception as exc:
+            logger.warning(
+                "Redis LLM cache unavailable (%s); falling back to per-process RegulatoryLLMCache.",
+                type(exc).__name__,
+            )
+    return RegulatoryLLMCache(max_entries=max_entries, ttl_seconds=ttl_seconds)
+
+
 def extract_token_usage(response: Any) -> dict[str, int]:
     """Safely extract prompt/completion/total token counts from an OpenAI-style response."""
     usage = getattr(response, "usage", None)

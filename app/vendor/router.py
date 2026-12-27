@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import select
 
-from app.db import SessionLocal
+from app.db import SessionLocal, tenant_session
 from app.obligation_graph.models import FabricDataFlow, FabricVendor
 
 from .service import VendorRiskReport, assess_vendor_risk
@@ -26,7 +26,7 @@ def _sf(request: Request):
 @router.get("", response_model=list[VendorRiskReport])
 def list_vendor_risk_endpoint(request: Request):
     tenant_id = _tenant_id(request)
-    with _sf(request)() as session:
+    with tenant_session(tenant_id, session_factory=_sf(request)) as session:
         vendors = session.scalars(select(FabricVendor).where(FabricVendor.tenant_id == tenant_id)).all()
         reports = []
         for vendor in vendors:
@@ -51,7 +51,7 @@ def list_vendor_alerts_endpoint(request: Request):
 @router.get("/{vendor_id}/risk", response_model=VendorRiskReport)
 def get_vendor_risk_endpoint(vendor_id: str, request: Request):
     tenant_id = _tenant_id(request)
-    with _sf(request)() as session:
+    with tenant_session(tenant_id, session_factory=_sf(request)) as session:
         vendor = session.scalar(
             select(FabricVendor).where(
                 FabricVendor.vendor_id == vendor_id,

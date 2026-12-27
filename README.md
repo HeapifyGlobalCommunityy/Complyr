@@ -171,7 +171,7 @@ Every endpoint (except `/health`, the static `/console` shell, and dev-only docs
 
 ## 7. Security, Privacy & Sovereign Deployment
 
-- **Multi-Tenant Isolation:** Tenant-bound API keys (never trusting `X-Tenant-ID`), application-level filtering, and native **PostgreSQL Row-Level Security (RLS)** policies (`alembic/versions/0012_postgres_rls_policies.py`).
+- **Multi-Tenant Isolation:** Tenant-bound API keys (never trusting `X-Tenant-ID`), application-level filtering, and native **PostgreSQL Row-Level Security (RLS)** policies (`0012`–`0016`) enforced per transaction via `app.db.set_tenant_context()` / `tenant_session()`. Assurance grant verification enforces tenant match and requires the `X-Assurance-Token` header (query-string tokens disabled).
 - **Human Authentication (OIDC/MFA):** HTTPS-only, TTL-cached JWKS verification supporting Keycloak, Auth0, and Microsoft Entra ID (`app/oidc_auth.py`), with MFA claim checks and role-to-scope RBAC.
 - **Hardened Ingestion & Containers:** HTTPS domain allowlists with per-hop SSRF/DNS validation, `defusedxml`, PDF page/pixel/OCR timeout caps, atomic write-once storage with SHA-256 verification, JSON-only Celery serialization, sliding-window rate limiting (memory or Redis), non-root container (`10001:10001`), read-only rootfs, and dropped Linux capabilities.
 - **Automated Security & Integration CI:** Every commit to `main` is verified against live `postgres:16-alpine` and `redis:7-alpine` integration tests as well as SAST, SCA, secret, Dockerfile, and container vulnerability scanning (Bandit, Semgrep, `pip-audit`, Gitleaks, Hadolint, and Trivy) with hash-pinned dependencies (`requirements.lock`) and zero open Dependabot alerts.
@@ -236,7 +236,7 @@ regulatory/           Persistent Regulation API & SQLAlchemy repositories
 orchestration/        Two-tier LangGraph orchestration & PostgreSQL persistence
 verifier_agent/       Grounded-or-silent claim verification agent (batched entailment)
 team3_remediation/    Remediation planning, closure & human review workflows
-alembic/              Database migrations (0001_initial_schema -> 0013_market_standard_assurance)
+alembic/              Database migrations (0001_initial_schema -> 0016_kyc_case_files)
 sdk/                  Python (sdk/python/) & JS/TS (sdk/js/) single-API-key SDKs
 console-spa/          React/TypeScript dark-mode Console SPA
 deploy/               Terraform IaC, PostgreSQL role SQL, Prometheus & Alertmanager configs

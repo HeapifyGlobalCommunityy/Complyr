@@ -8,6 +8,7 @@ identifiers with SHA-256 before storage.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import threading
 import time
@@ -15,6 +16,8 @@ from collections import deque
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger(__name__)
 
 
 def _hash_key(raw: str) -> str:
@@ -83,13 +86,22 @@ def _caller_bucket(request: Request) -> str:
 
 def build_default_limiter() -> InMemoryRateLimiter | RedisRateLimiter:
     redis_url = os.getenv("REDIS_URL", "").strip()
-    if redis_url and os.getenv("RATE_LIMIT_BACKEND", "memory").strip().lower() == "redis":
+    backend = os.getenv("RATE_LIMIT_BACKEND", "memory").strip().lower()
+    fail_closed = os.getenv("RATE_LIMIT_FAIL_CLOSED", "false").strip().lower() == "true"
+    if redis_url and backend == "redis":
         try:
             limiter = RedisRateLimiter(redis_url)
             limiter._client.ping()
             return limiter
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.error(
+                "Redis rate limiter unavailable (%s); fail_closed=%s",
+                type(exc).__name__,
+                fail_closed,
+            )
+            if fail_closed:
+                raise RuntimeError("Redis rate limiter is required (RATE_LIMIT_FAIL_CLOSED=true) but unavailable") from exc
+            logger.warning("Falling back to per-process InMemoryRateLimiter; multi-replica limits are NOT shared.")
     return InMemoryRateLimiter()
 
 

@@ -69,12 +69,18 @@ class PostgresAssurancePortalService:
             expires_at=ts + timedelta(hours=req.ttl_hours),
         )
         with self._sf() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             session.add(row)
             session.commit()
             return IssuedAssuranceGrant(**_to_grant(row).model_dump(), portal_token=raw_token)
 
     def list_grants(self, tenant_id: str) -> list[AssuranceGrant]:
         with self._sf() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             rows = session.scalars(
                 select(AssuranceGrantRecord).where(AssuranceGrantRecord.tenant_id == tenant_id)
             ).all()
@@ -82,6 +88,9 @@ class PostgresAssurancePortalService:
 
     def revoke_grant(self, tenant_id: str, grant_id: str) -> AssuranceGrant | None:
         with self._sf() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             row = session.scalar(
                 select(AssuranceGrantRecord).where(
                     AssuranceGrantRecord.grant_id == grant_id,
@@ -95,14 +104,24 @@ class PostgresAssurancePortalService:
             return _to_grant(row)
 
     def verify_token(
-        self, raw_token: str, *, export_id: str | None = None, now: datetime | None = None
+        self,
+        raw_token: str,
+        *,
+        export_id: str | None = None,
+        tenant_id: str | None = None,
+        now: datetime | None = None,
     ) -> AssuranceGrant | None:
         ts = now or datetime.now(timezone.utc)
         th = self._hash_token((raw_token or "").strip())
         with self._sf() as session:
-            row = session.scalar(
-                select(AssuranceGrantRecord).where(AssuranceGrantRecord.token_hash == th)
-            )
+            if tenant_id is not None:
+                from app.db import set_tenant_context
+
+                set_tenant_context(session, tenant_id)
+            stmt = select(AssuranceGrantRecord).where(AssuranceGrantRecord.token_hash == th)
+            if tenant_id is not None:
+                stmt = stmt.where(AssuranceGrantRecord.tenant_id == tenant_id)
+            row = session.scalar(stmt)
             if row is None or row.revoked or _as_utc(row.expires_at) <= ts:
                 return None
             allowed = list(row.allowed_export_ids or [])
@@ -131,6 +150,9 @@ class PostgresAssurancePortalService:
             created_at=datetime.now(timezone.utc),
         )
         with self._sf() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             session.add(row)
             session.commit()
             return {
@@ -146,6 +168,9 @@ class PostgresAssurancePortalService:
 
     def list_samples(self, tenant_id: str) -> list[dict]:
         with self._sf() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             rows = session.scalars(
                 select(AssuranceSampleRecord).where(AssuranceSampleRecord.tenant_id == tenant_id)
             ).all()
@@ -180,6 +205,9 @@ class PostgresAssurancePortalService:
             updated_at=now,
         )
         with self._sf() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             session.add(row)
             session.commit()
             return self._exc_dict(row)
@@ -201,6 +229,9 @@ class PostgresAssurancePortalService:
 
     def list_exceptions(self, tenant_id: str) -> list[dict]:
         with self._sf() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             rows = session.scalars(
                 select(AssuranceExceptionRecord).where(AssuranceExceptionRecord.tenant_id == tenant_id)
             ).all()
@@ -213,6 +244,9 @@ class PostgresAssurancePortalService:
         if st not in {"OPEN", "ACCEPTED_RISK", "REMEDIATED", "CLOSED"}:
             raise ValueError("Invalid exception status")
         with self._sf() as session:
+            from app.db import set_tenant_context
+
+            set_tenant_context(session, tenant_id)
             row = session.scalar(
                 select(AssuranceExceptionRecord).where(
                     AssuranceExceptionRecord.exception_id == exception_id,

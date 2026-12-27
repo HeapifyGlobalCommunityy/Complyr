@@ -1,7 +1,7 @@
 """FastAPI router for Complyr Assurance Portal (/v1/assurance)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from .service import AssuranceGrant, AssuranceGrantRequest, AssurancePortalService, IssuedAssuranceGrant
@@ -63,10 +63,20 @@ def revoke_grant(grant_id: str, request: Request):
 
 
 @router.get("/grants/verify", response_model=AssuranceGrant)
-def verify_grant(request: Request, token: str = Query(..., min_length=8), export_id: str | None = Query(default=None)):
-    _tenant_id(request)
-    verified = _svc(request).verify_token(token, export_id=export_id)
-    if verified is None:
+def verify_grant(
+    request: Request,
+    x_assurance_token: str | None = Header(default=None, alias="X-Assurance-Token"),
+    export_id: str | None = Query(default=None),
+):
+    caller_tenant = _tenant_id(request)
+    token = (x_assurance_token or "").strip()
+    if len(token) < 8:
+        raise HTTPException(
+            status_code=400,
+            detail="Pass the assurance grant token in the X-Assurance-Token header (query tokens are disabled).",
+        )
+    verified = _svc(request).verify_token(token, export_id=export_id, tenant_id=caller_tenant)
+    if verified is None or verified.tenant_id != caller_tenant:
         raise HTTPException(status_code=403, detail="Assurance grant invalid, expired, revoked, or out of scope")
     return verified
 

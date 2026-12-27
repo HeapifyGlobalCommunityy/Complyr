@@ -14,7 +14,7 @@ from sqlalchemy import asc, desc, select
 
 try:
     from app.audit_vault import AuditVaultService
-    from app.db import SessionLocal
+    from app.db import SessionLocal, set_tenant_context
     from app.models import (
         AuditEvidenceEntry,
         AuditEvidencePack,
@@ -26,6 +26,7 @@ try:
 except ImportError:  # pragma: no cover - allows isolated unit tests without alembic/psycopg
     AuditVaultService = None  # type: ignore[assignment,misc]
     SessionLocal = None  # type: ignore[assignment]
+    set_tenant_context = None  # type: ignore[assignment]
     AuditEvidenceEntry = None  # type: ignore[assignment,misc]
     AuditEvidencePack = None  # type: ignore[assignment,misc]
     RemediationActionRecord = None  # type: ignore[assignment,misc]
@@ -272,6 +273,8 @@ def save_plan(plan: RemediationPlan, tenant_id: str) -> RemediationPlan:
     plan_dict = plan.model_dump(mode="json")
     now = datetime.now(timezone.utc)
     with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, clean_tenant_id)
         existing = session.scalar(
             select(RemediationPlanRecord).where(
                 RemediationPlanRecord.remediation_id == plan.remediation_id,
@@ -314,6 +317,8 @@ def get_plan(plan_id: str, tenant_id: str) -> Optional[RemediationPlan]:
     clean_plan_id = _require_non_blank(plan_id, "plan_id")
     clean_tenant_id = _require_non_blank(tenant_id, "tenant_id")
     with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, clean_tenant_id)
         rec = session.scalar(
             select(RemediationPlanRecord).where(
                 RemediationPlanRecord.remediation_id == clean_plan_id,
@@ -339,6 +344,8 @@ def list_plans(
     status_filter = ReviewStatus(review_status).value if review_status is not None else None
 
     with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, clean_tenant_id)
         stmt = select(RemediationPlanRecord).where(
             RemediationPlanRecord.tenant_id == clean_tenant_id
         )
@@ -366,6 +373,8 @@ def record_decision_in_db(
     now = datetime.now(timezone.utc)
     plan_dict = plan.model_dump(mode="json")
     with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, clean_tenant_id)
         rec = session.scalar(
             select(RemediationPlanRecord).where(
                 RemediationPlanRecord.remediation_id == plan.remediation_id,
@@ -437,6 +446,8 @@ def create_actions_for_plan(
     now = datetime.now(timezone.utc)
 
     with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, clean_tenant_id)
         try:
             plan_rec = session.scalar(
                 select(RemediationPlanRecord).where(
@@ -524,6 +535,8 @@ def get_actions(
     clean_tenant_id = _require_non_blank(tenant_id, "tenant_id")
 
     with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, clean_tenant_id)
         plan_rec = session.scalar(
             select(RemediationPlanRecord).where(
                 RemediationPlanRecord.remediation_id == clean_plan_id,
@@ -561,6 +574,8 @@ def update_action_status(
     now = datetime.now(timezone.utc)
 
     with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, clean_tenant_id)
         try:
             action_row = session.scalar(
                 select(RemediationActionRecord).where(
@@ -638,6 +653,8 @@ def save_resolution_evidence(
     )
 
     with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, clean_tenant_id)
         try:
             plan_rec = session.scalar(
                 select(RemediationPlanRecord).where(
@@ -743,6 +760,8 @@ def get_resolution_evidence(
     )
 
     with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, clean_tenant_id)
         plan_rec = session.scalar(
             select(RemediationPlanRecord).where(
                 RemediationPlanRecord.remediation_id == clean_plan_id,
@@ -820,6 +839,8 @@ def verify_resolution_evidence(
     now = datetime.now(timezone.utc)
 
     with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, clean_tenant_id)
         try:
             plan_rec = session.scalar(
                 select(RemediationPlanRecord).where(
@@ -1000,6 +1021,8 @@ def close_remediation_plan(
     closed_at = datetime.now(timezone.utc)
 
     with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, clean_tenant_id)
         try:
             plan_rec = session.scalar(
                 select(RemediationPlanRecord).where(
