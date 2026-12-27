@@ -36,10 +36,20 @@ def upgrade() -> None:
         policy = f"tenant_isolation_{table}"
         op.execute(f"ALTER TABLE IF EXISTS {table} ENABLE ROW LEVEL SECURITY;")
         op.execute(f"DROP POLICY IF EXISTS {policy} ON {table};")
-        op.execute(
-            f"CREATE POLICY {policy} ON {table} "
-            "USING (tenant_id = current_setting('app.tenant_id', true));"
-        )
+        if table == "remediation_decisions":
+            op.execute(
+                f"CREATE POLICY {policy} ON {table} "
+                "USING (EXISTS ("
+                "SELECT 1 FROM remediation_plans rp "
+                "WHERE rp.remediation_id = remediation_decisions.remediation_id "
+                "AND rp.tenant_id = current_setting('app.tenant_id', true)"
+                "));"
+            )
+        else:
+            op.execute(
+                f"CREATE POLICY {policy} ON {table} "
+                "USING (tenant_id = current_setting('app.tenant_id', true));"
+            )
 
 
 def downgrade() -> None:
