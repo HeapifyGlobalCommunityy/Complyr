@@ -78,6 +78,12 @@
   - **PostgreSQL Persistence & Green CI on `main`:**
     - `67c205d` Migrated Market Standard (`app/market_standard/`) and Assurance Portal (`app/assurance_portal/`) to PostgreSQL (`orm_models.py`, `pg_service.py`, Alembic `0013_market_standard_assurance.py` with RLS on Assurance tables, `tests/test_ms_and_assurance_pg.py`) and wired `trivyignores: .trivyignore` in `.github/workflows/security.yml`.
     - `5fea289` Added phantom `setuptools 70.3.0` entries (`CVE-2026-59890`, `GHSA-xmj3-9gf7-h52w`; image runs `setuptools-84.2.1`) to `.trivyignore` and `limit-severities-for-sarif: true` in `.github/workflows/security.yml`, turning **both** `Security Checks` and `Integration Tests` green on `main` (`0` Dependabot alerts).
+    - `c177c52` Merged **PR #15** (`feature/db-business-logic-phase3`): pipeline runs tenant-independent stages only (Diff → Verifier), propagating real `confidence_score` into `RemediationAdapter`.
+  - **Audit Remediation Branch (`fix/audit-remediation`, local — NOT pushed):**
+    - `7513509` F-01/F-03 (Assurance grant tenant match + `X-Assurance-Token` header), F-02 (`set_tenant_context()`), F-04 (rate-limiter logging + `RATE_LIMIT_FAIL_CLOSED`), F-05 (Unicode NFKC + zero-width/bidi stripping before PII redaction), F-07 (outermost `security_headers` middleware), F-11 (`validate_runtime_config()`).
+    - `9fb89b7`–`2ca84eb` Migration `0014_extended_rls_policies`, `tenant_session()` helper, env-configurable DB pooling, startup `validate_runtime_config()`, F-06 NER-disabled warning, and RLS wiring across Assurance Portal, Obligation Graph, Atlas Intake, Audit Vault, `regulatory/pg_repositories.py`, and `team3_remediation/store.py`.
+    - `818878c`–`4a615ab` `RedisRegulatoryLLMCache` with strict tenant-data bypass (F-09), Alert DLQ PostgreSQL persistence (`0015`, F-08), KYC case-file PostgreSQL persistence (`0016`, F-08), and Vendor RLS wiring.
+    - Verified locally: **`152 passed in 4.16s`** across 21 host-compatible test files (`0 failed`).
 
 ---
 
@@ -99,6 +105,9 @@ Single linear chain (verified unbroken):
 12. `0011_atlas_intake`
 13. `0012_postgres_rls_policies` *(PostgreSQL only; safely no-ops on SQLite)*
 14. `0013_market_standard_assurance` *(Market Standard & Assurance Portal tables + RLS)*
+15. `0014_extended_rls_policies` *(RLS on pipeline, verification, remediation, reg profiles/assessments, export bundles)*
+16. `0015_alert_dlq_persistence` *(durable `alert_delivery_records` + RLS)*
+17. `0016_kyc_case_files` *(durable `kyc_case_files` + RLS)*
 
 ---
 
