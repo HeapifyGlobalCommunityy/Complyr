@@ -120,6 +120,13 @@ class HumanReviewAgent:
                 f"Role '{reviewer_role}' has already recorded a decision on this plan for revision {plan.revision}"
             )
 
+        if any(
+            d.revision == plan.revision
+            and d.reviewer_name.strip().casefold() == reviewer_name.strip().casefold()
+            for d in plan.review_decisions
+        ):
+            raise ReviewStateError("The same reviewer cannot sign more than one role on a revision")
+
         decision_timestamp = datetime.now(timezone.utc)
         sig_payload = json.dumps(
             {

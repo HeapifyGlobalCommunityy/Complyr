@@ -218,7 +218,7 @@ except ImportError:
 
 
 def _decide(agent, plan, role, decision):
-    return agent.human_review_agent.record_decision(plan, "Reviewer", role, decision, "ok")
+    return agent.human_review_agent.record_decision(plan, f"Reviewer {role}", role, decision, "ok")
 
 
 def test_decision_ids_are_unique_across_plans(agent, high_risk_gap):
