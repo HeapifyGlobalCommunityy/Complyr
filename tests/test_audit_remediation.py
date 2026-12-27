@@ -220,3 +220,37 @@ def test_f08_postgres_alert_dlq_store_persists_and_isolates_tenants():
     assert a_dlq[0].alert_id == "ALT-1"
     assert a_dlq[0].escalated is True
     assert fresh_store.list_by_status("tenant-b", status="DLQ") == []
+
+
+def test_f08_postgres_kyc_case_file_store_persists_and_isolates_tenants():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.kyc.orm_models import KYCCaseFileORM
+    from app.kyc.service import KYCCaseFileRequest, build_kyc_case_file
+    from app.kyc.store import PostgresKYCCaseFileStore
+
+    engine = create_engine("sqlite:///:memory:")
+    KYCCaseFileORM.__table__.create(bind=engine)
+    sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    store = PostgresKYCCaseFileStore(session_factory=sf)
+
+    case_a = build_kyc_case_file(
+        "tenant-a",
+        KYCCaseFileRequest(
+            subject_ref="CUST-SYNTH-001",
+            risk_tier="HIGH",
+            decisions=[{"check": "vcip", "status": "pass"}],
+            reviewer_id="analyst-1",
+        ),
+    )
+    store.save("tenant-a", case_a)
+
+    fresh = PostgresKYCCaseFileStore(session_factory=sf)
+    loaded = fresh.get("tenant-a", case_a.case_id)
+    assert loaded is not None
+    assert loaded.case_id == case_a.case_id
+    assert loaded.case_sha256 == case_a.case_sha256
+    assert fresh.get("tenant-b", case_a.case_id) is None
+    assert fresh.list_cases("tenant-b") == []
+    assert len(fresh.list_cases("tenant-a")) == 1
