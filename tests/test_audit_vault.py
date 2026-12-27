@@ -529,8 +529,11 @@ def test_pg_advisory_lock_sql_cast_and_sequence_retry():
             executed.append((str(stmt), params))
 
     _acquire_pg_advisory_lock(_FakePgSession(), "tenant-x", "wf-y")
-    assert len(executed) == 1
-    sql_text, params = executed[0]
+    assert len(executed) == 2
+    rls_sql, rls_params = executed[0]
+    assert "set_config('app.tenant_id'" in rls_sql
+    assert rls_params == {"tid": "tenant-x"}
+    sql_text, params = executed[1]
     assert "hashtext(CAST(:tid AS text))" in sql_text
     assert "hashtext(CAST(:wid AS text))" in sql_text
     assert params == {"tid": "tenant-x", "wid": "wf-y"}
