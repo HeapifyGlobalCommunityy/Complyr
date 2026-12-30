@@ -44,7 +44,7 @@ try:
         get_plan,
         get_resolution_evidence,
         list_plans,
-        record_decision_in_db,
+        record_human_decision_transactionally,
         save_plan,
         save_resolution_evidence,
         update_action_status,
@@ -70,7 +70,7 @@ except ImportError:
         get_plan,
         get_resolution_evidence,
         list_plans,
-        record_decision_in_db,
+        record_human_decision_transactionally,
         save_plan,
         save_resolution_evidence,
         update_action_status,
@@ -197,35 +197,27 @@ def get_remediation_plan(plan_id: str, request: Request):
 
 @router.post("/v1/compliance/remediate/{plan_id}/approve", tags=["Governance & Human Review"])
 def record_human_approval(plan_id: str, approval: ApprovalRequest, request: Request):
-    """Records human review decision (CRO, CISO, GC sign-off) and updates evidence hash in PostgreSQL."""
+    """Records a human review decision atomically against the latest plan state."""
     tenant_id = _resolve_tenant_id(request)
-    try:
-        plan = get_plan(plan_id, tenant_id=tenant_id)
-    except Exception as exc:
-        raise _translate_store_error(exc)
-    if plan is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Plan '{plan_id}' not found. Please generate a new plan first via POST /v1/compliance/remediate.",
-        )
 
     try:
-        updated_plan = review_engine.record_decision(
-            plan=plan,
+        updated_plan = record_human_decision_transactionally(
+            plan_id=plan_id,
+            tenant_id=tenant_id,
+            review_engine=review_engine,
             reviewer_name=approval.reviewer_name,
             reviewer_role=approval.reviewer_role,
             decision=approval.decision,
             comments=approval.comments,
         )
-        latest_decision = updated_plan.review_decisions[-1]
+
+        if updated_plan is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Plan '{plan_id}' not found. Please generate a new plan first via POST /v1/compliance/remediate.",
+            )
 
         if approval.decision == ReviewStatus.CHANGES_REQUESTED:
-            updated_plan = review_engine.apply_revision(
-                updated_plan,
-                reviewer_role=approval.reviewer_role,
-                comments=approval.comments,
-            )
-            record_decision_in_db(updated_plan, latest_decision, tenant_id=tenant_id)
             return {
                 "remediation_id": plan_id,
                 "decision": ReviewStatus.CHANGES_REQUESTED.value,
@@ -240,8 +232,6 @@ def record_human_approval(plan_id: str, approval: ApprovalRequest, request: Requ
                 ),
             }
 
-        record_decision_in_db(updated_plan, latest_decision, tenant_id=tenant_id)
-
         return {
             "remediation_id": plan_id,
             "review_status": updated_plan.review_status.value,
@@ -250,12 +240,15 @@ def record_human_approval(plan_id: str, approval: ApprovalRequest, request: Requ
             "decisions_count": len(updated_plan.review_decisions),
             "message": f"Decision recorded successfully by {approval.reviewer_name} ({approval.reviewer_role}).",
         }
-    except PermissionError as pe:
-        raise HTTPException(status_code=403, detail=str(pe))
-    except ReviewStateError as se:
-        raise HTTPException(status_code=409, detail=str(se))
-    except ValueError as ve:
-        raise HTTPException(status_code=422, detail=str(ve))
+
+    except HTTPException:
+        raise
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ReviewStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     except Exception as exc:
         raise _translate_store_error(exc)
 

@@ -440,6 +440,76 @@ def test_store_tenant_isolation_and_multi_plan_decisions(agent, high_risk_gap, m
     with TestingSession() as session:
         assert len(session.scalars(select(RemediationDecisionRecord)).all()) == 2
 
+def test_transactional_decisions_preserve_previous_reviews(
+    agent, high_risk_gap, monkeypatch
+):
+    TestingSession, RemediationDecisionRecord = _patch_sqlite_store(monkeypatch)
+
+    hr = HumanReviewAgent()
+
+    initial_plan = agent.generate_remediation_plan(high_risk_gap)
+    remediation_store.save_plan(initial_plan, tenant_id="tenant-a")
+
+    assert len(initial_plan.assigned_reviewers) >= 2
+
+    role_a, role_b = initial_plan.assigned_reviewers[:2]
+
+    result_a = remediation_store.record_human_decision_transactionally(
+        plan_id=initial_plan.remediation_id,
+        tenant_id="tenant-a",
+        review_engine=hr,
+        reviewer_name="Reviewer A",
+        reviewer_role=role_a,
+        decision=ReviewStatus.APPROVED,
+        comments="First approval",
+    )
+
+    assert result_a is not None
+    assert len(result_a.review_decisions) == 1
+
+    result_b = remediation_store.record_human_decision_transactionally(
+        plan_id=initial_plan.remediation_id,
+        tenant_id="tenant-a",
+        review_engine=hr,
+        reviewer_name="Reviewer B",
+        reviewer_role=role_b,
+        decision=ReviewStatus.APPROVED,
+        comments="Second approval",
+    )
+
+    assert result_b is not None
+
+    persisted_plan = remediation_store.get_plan(
+        initial_plan.remediation_id, tenant_id="tenant-a"
+    )
+    assert persisted_plan is not None
+
+    with TestingSession() as session:
+        decision_rows = session.scalars(
+            select(RemediationDecisionRecord).where(
+                RemediationDecisionRecord.remediation_id
+                == initial_plan.remediation_id
+            )
+        ).all()
+
+    assert len(decision_rows) == 2
+    assert len(persisted_plan.review_decisions) == 2
+
+    persisted_reviewers = {
+        decision.reviewer_name for decision in persisted_plan.review_decisions
+    }
+    assert persisted_reviewers == {"Reviewer A", "Reviewer B"}
+
+    assert persisted_plan.audit_hash == hr.compute_plan_hash(persisted_plan)
+
+    persisted_decision_ids = {
+        decision.decision_id for decision in persisted_plan.review_decisions
+    }
+    stored_decision_ids = {row.decision_id for row in decision_rows}
+
+    assert persisted_decision_ids == stored_decision_ids
+    assert persisted_plan.audit_hash == hr.compute_plan_hash(persisted_plan)
+
 
 def _make_request(tenant_id: str | None = None, *, header_tenant_id: str | None = None) -> Request:
     headers = []
