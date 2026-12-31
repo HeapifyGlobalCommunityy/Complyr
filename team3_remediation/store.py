@@ -362,6 +362,73 @@ def list_plans(
         return [RemediationPlan.model_validate(row.plan_json) for row in rows]
 
 
+
+def record_human_decision_transactionally(
+    plan_id: str,
+    tenant_id: str,
+    review_engine: Any,
+    reviewer_name: str,
+    reviewer_role: str,
+    decision: ReviewStatus,
+    comments: str,
+) -> Optional[RemediationPlan]:
+    """Persist a human decision against the latest locked plan."""
+    _require_db()
+    tenant_id = _require_non_blank(tenant_id, "tenant_id")
+    plan_id = _require_non_blank(plan_id, "plan_id")
+
+    with SessionLocal() as session:
+        if set_tenant_context is not None:
+            set_tenant_context(session, tenant_id)
+
+        rec = session.scalar(
+            select(RemediationPlanRecord)
+            .where(
+                RemediationPlanRecord.remediation_id == plan_id,
+                RemediationPlanRecord.tenant_id == tenant_id,
+            )
+            .with_for_update()
+        )
+
+        if rec is None:
+            return None
+
+        updated_plan = review_engine.record_decision(
+            plan=RemediationPlan.model_validate(rec.plan_json),
+            reviewer_name=reviewer_name,
+            reviewer_role=reviewer_role,
+            decision=decision,
+            comments=comments,
+        )
+
+        latest_decision = updated_plan.review_decisions[-1]
+
+        if decision == ReviewStatus.CHANGES_REQUESTED:
+            updated_plan = review_engine.apply_revision(
+                updated_plan, reviewer_role=reviewer_role, comments=comments
+            )
+
+        rec.review_status = updated_plan.review_status.value
+        rec.human_review_required = updated_plan.human_review_required
+        rec.audit_hash = updated_plan.audit_hash
+        rec.plan_json = updated_plan.model_dump(mode="json")
+        rec.updated_at = datetime.now(timezone.utc)
+
+        session.add(RemediationDecisionRecord(
+            decision_id=latest_decision.decision_id,
+            remediation_id=plan_id,
+            reviewer_name=latest_decision.reviewer_name,
+            reviewer_role=latest_decision.reviewer_role,
+            decision=latest_decision.decision.value,
+            comments=latest_decision.comments,
+            signature_hash=latest_decision.signature_hash,
+            timestamp=latest_decision.timestamp,
+        ))
+
+        session.commit()
+        return updated_plan
+
+
 def record_decision_in_db(
     plan: RemediationPlan,
     decision: ReviewDecision,
