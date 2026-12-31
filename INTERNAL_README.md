@@ -87,6 +87,9 @@
   - **PR #18 — Approval Quorum Fix (`f9ed88d`, merged into `main` & branch deleted):**
     - `79d363a` Blocked the same reviewer name (`strip().casefold()`) from signing multiple roles on one plan revision (`team3_remediation/human_review.py`); updated `_decide()` helper in `team3_remediation/test_remediation.py`.
     - QA edge-case sweep caught a **reviewer-name normalization bypass** (see §6): double spaces (`"Alice  Smith"`), zero-width chars (`"Alice\u200bSmith"`), and fullwidth Unicode (`"\uff21lice Smith"`) bypass the exact `strip().casefold()` check.
+  - **PR #19 — Transactional Review Decisions (`c2593c0`, merged into `main` & branch deleted):**
+    - `42b631d` Added `record_human_decision_transactionally()` in `team3_remediation/store.py` using `SELECT ... FOR UPDATE` (preserving `set_tenant_context()` RLS enforcement), switched `POST /v1/compliance/remediate/{plan_id}/approve` in `team3_remediation/api.py`, and added regression test `test_transactional_decisions_preserve_previous_reviews`.
+    - Prevents lost reviewer decisions under concurrent approvals; PostgreSQL concurrency stress testing and the PR #18 reviewer-name normalization bypass remain open (see §6).
 
 ---
 
@@ -126,9 +129,9 @@ Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static she
 
 ## 5. Verified Test Matrix
 
-**GitHub Actions CI on `main` (`f9ed88d`):**
-- `Integration Tests (PostgreSQL + Redis + Docker)` (`52752271396`): **`success`**
-- `Security Checks` (`52752271290`): **`success`** (Bandit, Semgrep, `pip-audit`, Hadolint, Gitleaks, Trivy `container-scan`)
+**GitHub Actions CI on `main` (`c2593c0`):**
+- `Integration Tests (PostgreSQL + Redis + Docker)` (`52888225296`): **`success`**
+- `Security Checks` (`52888225298`): **`success`** (Bandit, Semgrep, `pip-audit`, Hadolint, Gitleaks, Trivy `container-scan`)
 - Open PRs: **`0`** | Open Dependabot alerts: **`0`** | Source `TODO`/`FIXME` markers: **`0`**
 
 **Latest Local Full-Component Sweep (`f9ed88d`):**
@@ -160,7 +163,7 @@ Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static she
 
 ## 6. Remaining External Execution & Pilot-Readiness Checklist
 
-All code-level audit remediations (`0014`–`0016`, RLS wiring, PR #15 & PR #17), Dependabot (`0` alerts), and CI checks (`Security Checks` + `Integration Tests` green on `main` at `853c3c7`) are complete and removed from this checklist. What remains requires live infrastructure, load testing, external credentials, or independent/legal sign-off before a real-data NBFC pilot:
+All code-level audit remediations (`0014`–`0016`, RLS wiring, PR #15, PR #17, PR #18, PR #19), Dependabot (`0` alerts), and CI checks (`Security Checks` + `Integration Tests` green on `main` at `c2593c0`) are complete and removed from this checklist. What remains requires targeted hardening, live infrastructure, load testing, external credentials, or independent/legal sign-off before a real-data NBFC pilot:
 
 - [ ] **Fix PR #18 reviewer-name normalization bypass & bind approvals to verified identities (Bug):** In `team3_remediation/human_review.py`, normalize `reviewer_name` with NFKC + invisible-char stripping + whitespace collapse (fixes double-space, zero-width `\u200b`, and fullwidth `\uff21` bypasses) and bind quorum decisions to verified OIDC/authenticated user IDs rather than free-text names.
 - [ ] **Live scale & chaos testing (Step 6):** Run load, stress, spike, and soak tests (100 / 500 / 1,000 concurrent users across multiple tenants) against a staging Docker/Kubernetes stack with PgBouncer, `RATE_LIMIT_BACKEND=redis`, `LLM_CACHE_BACKEND=redis`, and S3 WORM storage; also run live `complyr_app` (non-owner) RLS verification and prompt-injection / PDF-bomb fuzz testing.
