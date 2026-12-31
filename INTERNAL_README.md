@@ -84,7 +84,9 @@
     - `9fb89b7`–`2ca84eb` Migration `0014_extended_rls_policies`, `tenant_session()` helper, env-configurable DB pooling, startup `validate_runtime_config()`, F-06 NER-disabled warning, and RLS wiring across Assurance Portal, Obligation Graph, Atlas Intake, Audit Vault, `regulatory/pg_repositories.py`, and `team3_remediation/store.py`.
     - `818878c`–`4a615ab` `RedisRegulatoryLLMCache` with strict tenant-data bypass (F-09), Alert DLQ PostgreSQL persistence (`0015`, F-08), KYC case-file PostgreSQL persistence (`0016`, F-08), and Vendor RLS wiring.
     - `620ba03`–`e9f1beb` Live PostgreSQL CI fixes: `EXISTS` join RLS policy on `remediation_decisions` (no direct `tenant_id` column) and updated `tests/test_audit_vault.py` advisory-lock assertion to verify both `set_config` and `pg_advisory_xact_lock`.
-    - Verified: **`152 passed`** locally across 21 host-compatible test files + **all GitHub Actions checks green on `main` (`853c3c7`)**.
+  - **PR #18 — Approval Quorum Fix (`f9ed88d`, merged into `main` & branch deleted):**
+    - `79d363a` Blocked the same reviewer name (`strip().casefold()`) from signing multiple roles on one plan revision (`team3_remediation/human_review.py`); updated `_decide()` helper in `team3_remediation/test_remediation.py`.
+    - QA edge-case sweep caught a **reviewer-name normalization bypass** (see §6): double spaces (`"Alice  Smith"`), zero-width chars (`"Alice\u200bSmith"`), and fullwidth Unicode (`"\uff21lice Smith"`) bypass the exact `strip().casefold()` check.
 
 ---
 
@@ -124,10 +126,16 @@ Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static she
 
 ## 5. Verified Test Matrix
 
-**GitHub Actions CI on `main` (`853c3c7`):**
-- `Integration Tests (PostgreSQL + Redis + Docker)` (`52050976656`): **`success`**
-- `Security Checks` (`52050976727`): **`success`** (Bandit, Semgrep, `pip-audit`, Hadolint, Gitleaks, Trivy `container-scan`)
+**GitHub Actions CI on `main` (`f9ed88d`):**
+- `Integration Tests (PostgreSQL + Redis + Docker)` (`52752271396`): **`success`**
+- `Security Checks` (`52752271290`): **`success`** (Bandit, Semgrep, `pip-audit`, Hadolint, Gitleaks, Trivy `container-scan`)
 - Open PRs: **`0`** | Open Dependabot alerts: **`0`** | Source `TODO`/`FIXME` markers: **`0`**
+
+**Latest Local Full-Component Sweep (`f9ed88d`):**
+- Root + `team3_remediation` + `verifier_agent` (23 files): **`202 passed in 18.72s, 0 failed`**
+- `Applicability-Agent/tests/`: **`65 passed in 8.99s, 0 failed`**
+- `console-spa` production build (`vite v6.4.6`): **`success`** (`155.02 kB` JS / `50.05 kB` gzip in `3.31s`)
+- Boundary probes: Market Standard (`k=9` suppressed / `k=10` published) **pass**; Assurance Portal (exact expiry blocked, 1s prior allowed, cross-tenant blocked) **pass**; **PR #18 reviewer-name normalization probe: `FAILED` (3 bypasses reproduced)**.
 
 **Host Python (`Python 3.13.3`, SQLite/mocks):**
 - Full host-compatible suite (`300` base + `4` production hardening + `3` cloud/observability + `6` enterprise additions + `6` AI evals/industry controls + `3` remaining spec depth): **`322 passed, 1 skipped, 0 failed`**
@@ -154,6 +162,7 @@ Public exceptions in `app/auth_middleware.py`: `/health`, `/console` (static she
 
 All code-level audit remediations (`0014`–`0016`, RLS wiring, PR #15 & PR #17), Dependabot (`0` alerts), and CI checks (`Security Checks` + `Integration Tests` green on `main` at `853c3c7`) are complete and removed from this checklist. What remains requires live infrastructure, load testing, external credentials, or independent/legal sign-off before a real-data NBFC pilot:
 
+- [ ] **Fix PR #18 reviewer-name normalization bypass & bind approvals to verified identities (Bug):** In `team3_remediation/human_review.py`, normalize `reviewer_name` with NFKC + invisible-char stripping + whitespace collapse (fixes double-space, zero-width `\u200b`, and fullwidth `\uff21` bypasses) and bind quorum decisions to verified OIDC/authenticated user IDs rather than free-text names.
 - [ ] **Live scale & chaos testing (Step 6):** Run load, stress, spike, and soak tests (100 / 500 / 1,000 concurrent users across multiple tenants) against a staging Docker/Kubernetes stack with PgBouncer, `RATE_LIMIT_BACKEND=redis`, `LLM_CACHE_BACKEND=redis`, and S3 WORM storage; also run live `complyr_app` (non-owner) RLS verification and prompt-injection / PDF-bomb fuzz testing.
 - [ ] **Live NVIDIA LLM verification & benchmarking:** run completion smoke test, latency, and token measurement with real `NVIDIA_API_KEY` against `nvidia/nemotron-3.5-lightning-30b-a3b` and `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`.
 - [ ] **Benchmark Presidio NER accuracy (F-06):** evaluate `docker build --target ner` on Indian transliterated names, street addresses, and Devanagari PII.
