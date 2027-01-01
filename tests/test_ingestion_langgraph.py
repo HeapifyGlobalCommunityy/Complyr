@@ -126,6 +126,21 @@ def test_legacy_contract_cannot_collide_with_persisted_work(ingestion_db):
     assert new_regulatory_run(supplied)["idempotency_key"] != initial["idempotency_key"]
 
 
+def test_verifier_corpus_uses_current_database_factory(ingestion_db, monkeypatch):
+    import asyncio
+    import app.db
+    from orchestration.production_agents import SqlAlchemyCorpusRepo
+
+    factory, _ = ingestion_db
+    crawler.process_pdf_content(candidate(), pdf("Synthetic source for verifier database binding."))
+    initial = json.loads(rows(factory)[0]["initial_json"])
+    monkeypatch.setattr(app.db, "SessionLocal", factory)
+    repository = SqlAlchemyCorpusRepo()
+    assert repository.session_factory is factory
+    document = asyncio.run(repository.get_document(str(initial["document"]["version_id"])))
+    assert document is not None and document.status == "active"
+
+
 def test_broker_outage_does_not_lose_saved_graph_request(ingestion_db, monkeypatch):
     factory, _ = ingestion_db
 
@@ -229,7 +244,7 @@ def test_postgres_real_graph_recovers_committed_ingestion_after_restart(pg_datab
     try:
         worker.recover_pending()
         run = worker.status(target["workflow_id"], "")
-        assert run["status"] == "PAUSED"
+        assert run["status"] == "PAUSED", run["result"].get("verification", run["result"].get("error"))
         assert run["result"]["ingestion"]["integration_mode"] == "real_persisted"
         assert run["result"]["verification"]["verification_mode"] == "deterministic_only"
         assert not run["result"].get("verified_change_event")

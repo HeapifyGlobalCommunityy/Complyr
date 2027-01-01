@@ -129,3 +129,52 @@ def test_global_regulatory_operator_routes_do_not_widen_tenant_access(tmp_path):
                                json=approval).status_code == 404
     finally:
         service.close()
+
+
+def test_operator_requires_both_scopes_through_real_key_auth(tmp_path, monkeypatch):
+    from sqlalchemy import JSON, create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app import auth_middleware
+    from app.auth import create_tenant_key
+    from app.models import APIKey, TenantOrganization
+
+    # Real key issuance, hashing, database lookup and request middleware on an
+    # isolated SQLite auth store; no test identity middleware on this app.
+    monkeypatch.setattr(APIKey.__table__.c.scopes, "type", JSON())
+    engine = create_engine("sqlite:///" + str(tmp_path / "operator-auth.sqlite3"))
+    for table in (TenantOrganization.__table__, APIKey.__table__):
+        table.create(engine)
+    factory = sessionmaker(engine, expire_on_commit=False)
+    key_scopes = {
+        "tenant": ["orchestration:read", "orchestration:write"],
+        "ingestion-only": ["ingestion:write"],
+        "operator-reader": ["ingestion:write", "orchestration:read"],
+        "operator-writer": ["ingestion:write", "orchestration:write"],
+    }
+    with factory() as session:
+        keys = {name: create_tenant_key(session, tenant_id="synthetic-operator", tenant_name="Synthetic auth test",
+                                       key_name=name, scopes=scopes) for name, scopes in key_scopes.items()}
+    monkeypatch.setattr(auth_middleware, "SessionLocal", factory)
+    service = OrchestrationService(tmp_path / "workflow")
+    app = FastAPI()
+    app.state.orchestration_service = service
+    app.middleware("http")(auth_middleware.authenticate_scoped_request)
+    app.include_router(router)
+    try:
+        with TestClient(app) as client:
+            path = "/v1/orchestration/regulatory/runs"
+            assert client.get(path).status_code == 401
+            for key in ("tenant", "ingestion-only"):
+                assert client.get(path, headers={"Authorization": "Bearer " + keys[key],
+                                                "X-Tenant-ID": "__canonical__"}).status_code == 403
+            read_headers = {"Authorization": "Bearer " + keys["operator-reader"]}
+            assert client.get(path, headers=read_headers).status_code == 200
+            body = {"document": {"document_id": "synthetic", "version_id": "v1", "title": "Synthetic test",
+                    "content_hash": "synthetic-auth-test", "artifact_ref": "artifact://synthetic"}}
+            assert client.post("/v1/orchestration/regulatory", json=body, headers=read_headers).status_code == 403
+            write_headers = {"Authorization": "Bearer " + keys["operator-writer"]}
+            assert client.get(path, headers=write_headers).status_code == 403
+            assert client.post("/v1/orchestration/regulatory", json=body, headers=write_headers).status_code == 200
+    finally:
+        service.close()
+        engine.dispose()
