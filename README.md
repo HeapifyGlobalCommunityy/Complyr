@@ -171,6 +171,14 @@ Every endpoint (except `/health`, the static `/console` shell, and dev-only docs
 
 ## 7. Security, Privacy & Sovereign Deployment
 
+### Sanctions screening availability
+
+`POST /v1/kyc/sanctions/screen` returns `verdict: "SCREENING_UNAVAILABLE"`, `screening_status: "UNAVAILABLE"` and `human_review_required: true` if the provider is missing, fails, or violates the provider response contract. `unavailable_reason` is a sanitized code: `PROVIDER_NOT_CONFIGURED`, `PROVIDER_ERROR`, or `INVALID_PROVIDER_RESPONSE`. The endpoint still returns HTTP `200` for this structured outcome; clients must inspect the body and must not interpret transport success or an empty `matches` list as clearance. A successful provider call with no matches remains `CLEAR` with `screening_status: "COMPLETED"`. Caller-supplied false-positive rationale cannot override unavailable screening. This guard does not configure a live provider or verify reviewer identity.
+
+The response adds `screening_status` and `unavailable_reason`; newly generated receipt hashes include both fields. Previously stored receipts are not rewritten.
+
+### Platform controls
+
 - **Multi-Tenant Isolation:** Tenant-bound API keys (never trusting `X-Tenant-ID`), application-level filtering, and native **PostgreSQL Row-Level Security (RLS)** policies (`0012`–`0016`) enforced per transaction via `app.db.set_tenant_context()` / `tenant_session()`. Assurance grant verification enforces tenant match and requires the `X-Assurance-Token` header (query-string tokens disabled).
 - **Human Authentication (OIDC/MFA):** HTTPS-only, TTL-cached JWKS verification supporting Keycloak, Auth0, and Microsoft Entra ID (`app/oidc_auth.py`), with MFA claim checks and role-to-scope RBAC.
 - **Hardened Ingestion & Containers:** HTTPS domain allowlists with per-hop SSRF/DNS validation, `defusedxml`, PDF page/pixel/OCR timeout caps, atomic write-once storage with SHA-256 verification, JSON-only Celery serialization, sliding-window rate limiting (memory or Redis), non-root container (`10001:10001`), read-only rootfs, and dropped Linux capabilities.

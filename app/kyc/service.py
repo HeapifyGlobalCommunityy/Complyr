@@ -12,7 +12,7 @@ import json
 import uuid
 from datetime import date, datetime, timezone
 from enum import Enum
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -204,18 +204,43 @@ class SanctionsScreenRequest(BaseModel):
 class SanctionsScreenResult(BaseModel):
     screening_id: str
     subject_ref: str
-    verdict: str  # CLEAR | POTENTIAL_MATCH | FALSE_POSITIVE_DOCUMENTED
+    verdict: str  # CLEAR | POTENTIAL_MATCH | FALSE_POSITIVE_DOCUMENTED | SCREENING_UNAVAILABLE
     matches: list[SanctionsMatch]
     human_review_required: bool
     evidence_sha256: str
+    screening_status: Literal["COMPLETED", "UNAVAILABLE"] = "COMPLETED"
+    unavailable_reason: Literal[
+        "PROVIDER_NOT_CONFIGURED", "PROVIDER_ERROR", "INVALID_PROVIDER_RESPONSE"
+    ] | None = None
 
 
 def orchestrate_sanctions_screening(
     req: SanctionsScreenRequest,
     provider: SanctionsProvider | None = None,
 ) -> SanctionsScreenResult:
-    matches = provider.screen(req.query_name, min_score=req.min_score) if provider else []
-    if not matches:
+    matches: list[SanctionsMatch] = []
+    unavailable_reason = None
+    if provider is None:
+        unavailable_reason = "PROVIDER_NOT_CONFIGURED"
+    else:
+        try:
+            response = provider.screen(req.query_name, min_score=req.min_score)
+        except Exception:
+            # Provider exceptions can contain credentials or customer data. Expose
+            # only a stable reason code, never an assumed no-match or raw error.
+            unavailable_reason = "PROVIDER_ERROR"
+        else:
+            if not isinstance(response, list) or any(not isinstance(m, SanctionsMatch) for m in response):
+                unavailable_reason = "INVALID_PROVIDER_RESPONSE"
+            else:
+                matches = response
+
+    screening_status = "UNAVAILABLE" if unavailable_reason else "COMPLETED"
+    if unavailable_reason:
+        # Caller-supplied reviewer/rationale fields cannot override missing screening.
+        verdict = "SCREENING_UNAVAILABLE"
+        human_required = True
+    elif not matches:
         verdict = "CLEAR"
         human_required = False
     elif req.false_positive_rationale and req.reviewer_id:
@@ -234,6 +259,8 @@ def orchestrate_sanctions_screening(
             "verdict": verdict,
             "match_ids": [m.entity_id for m in matches],
             "reviewer_id": req.reviewer_id,
+            "screening_status": screening_status,
+            "unavailable_reason": unavailable_reason,
         },
         sort_keys=True,
     ).encode("utf-8")
@@ -244,6 +271,8 @@ def orchestrate_sanctions_screening(
         matches=matches,
         human_review_required=human_required,
         evidence_sha256=hashlib.sha256(canonical).hexdigest(),
+        screening_status=screening_status,
+        unavailable_reason=unavailable_reason,
     )
 
 
