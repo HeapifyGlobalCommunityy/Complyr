@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import uuid
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal, NotRequired, TypedDict
@@ -12,6 +15,20 @@ SCHEMA_VERSION = "1.0"
 
 def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def new_regulatory_run(document: dict[str, Any], previous_document=None, dispatch_targets=None):
+    """Shared identity/state contract for API requests and transactional ingestion."""
+    identity = {"document": document.get("content_hash"),
+                "previous": (previous_document or {}).get("content_hash")}
+    if document.get("ingestion_mode") == "persisted":
+        # Real corpus execution must not collide with legacy caller-supplied findings.
+        identity.update(ingestion_mode="persisted", document_id=str(document["document_id"]),
+                        version_id=str(document["version_id"]))
+    idem = hashlib.sha256(json.dumps(identity, sort_keys=True, default=str).encode()).hexdigest()
+    return {"schema_version": SCHEMA_VERSION, "workflow_id": f"reg-{uuid.uuid4()}",
+            "idempotency_key": idem, "document": document, "previous_document": previous_document,
+            "dispatch_targets": dispatch_targets or [], "status": "RUNNING", "audit": []}
 
 
 class ApplicabilityDecision(str, Enum):

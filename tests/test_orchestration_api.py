@@ -5,7 +5,7 @@ from orchestration.api import router
 from orchestration.service import OrchestrationService
 
 
-def make_client(tmp_path, tenant_id="tenant-a"):
+def make_client(tmp_path, tenant_id="tenant-a", scopes=None):
     app = FastAPI()
     service = OrchestrationService(tmp_path)
     app.state.orchestration_service = service
@@ -13,6 +13,8 @@ def make_client(tmp_path, tenant_id="tenant-a"):
     async def authenticated_test_tenant(request: Request, call_next):
         # Authentication is tested separately through the real auth middleware.
         request.state.tenant_id = tenant_id
+        request.state.scopes = (scopes if scopes is not None else
+                                {"orchestration:read", "orchestration:write", "ingestion:write"})
         return await call_next(request)
     app.include_router(router)
     return TestClient(app), service
@@ -82,5 +84,48 @@ def test_assessment_api_enforces_tenant_header(tmp_path):
         }, json={"tenant_id": "tenant-a", "event": {"event_id": "e1"},
                  "profile": {"id": "tenant-a"}, "regulation": {}})
         assert response.status_code == 403
+    finally:
+        service.close()
+
+
+def test_global_regulatory_operator_routes_do_not_widen_tenant_access(tmp_path):
+    scopes = {"orchestration:read", "orchestration:write"}
+    client, service = make_client(tmp_path, scopes=scopes)
+    try:
+        body = {"document": {"document_id": "synthetic-contract", "version_id": "v2",
+            "title": "Synthetic API routing test", "content_hash": "operator-test",
+            "artifact_ref": "artifact://synthetic", "semantic_changes": [{
+                "new_text_span": "Synthetic test clause", "citation": "synthetic:clause",
+                "requires_human_review": True}]}}
+        assert client.post("/v1/orchestration/regulatory", json=body).status_code == 403
+        assert client.get("/v1/orchestration/regulatory/runs").status_code == 403
+        paused = service.start_regulatory(body["document"])
+        workflow = paused["workflow_id"]
+        path = "/v1/orchestration/regulatory/runs/" + workflow
+        approval = {"decision": "APPROVED", "reviewer_id": "synthetic-operator",
+                    "reviewer_role": "HEAD_OF_COMPLIANCE"}
+        for suffix in ("", "/history"):
+            assert client.get(path + suffix, headers={"X-Tenant-ID": ""}).status_code == 403
+        for suffix in ("/resume", "/retry"):
+            assert client.post(path + suffix, json=approval).status_code == 403
+        # The ordinary tenant API continues to hide global records.
+        assert client.get("/v1/orchestration/runs/" + workflow).status_code == 404
+        assert client.get("/v1/orchestration/runs").json()["count"] == 0
+
+        scopes.add("ingestion:write")  # Explicit test operator capability.
+        assert client.get(path).json()["status"] == "PAUSED"
+        assert client.get("/v1/orchestration/regulatory/runs?status=PAUSED").json()["count"] == 1
+        history = client.get(path + "/history")
+        assert history.status_code == 200 and history.json()
+        assert client.post(path + "/resume", json=approval).json()["status"] == "COMPLETED"
+        assert client.post(path + "/resume", json=approval).status_code == 409
+        assert client.post(path + "/retry").status_code == 422
+
+        service.store.create_run("tenant-private", "assessment", "tenant-a", "private", initial_state={})
+        for suffix in ("", "/history"):
+            assert client.get("/v1/orchestration/regulatory/runs/tenant-private" + suffix).status_code == 404
+        for suffix in ("/resume", "/retry"):
+            assert client.post("/v1/orchestration/regulatory/runs/tenant-private" + suffix,
+                               json=approval).status_code == 404
     finally:
         service.close()
