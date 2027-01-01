@@ -12,7 +12,7 @@ from typing import Any
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
-from .contracts import ApprovalDecision, SCHEMA_VERSION, utcnow
+from .contracts import ApprovalDecision, SCHEMA_VERSION, new_regulatory_run, utcnow
 from .graphs import build_assessment_graph, build_regulatory_graph
 from .store import WorkflowStore
 
@@ -99,11 +99,8 @@ class OrchestrationService:
         *,
         run_async: bool = False,
     ):
-        idem = self.key({"document": document.get("content_hash"), "previous": (previous_document or {}).get("content_hash")})
-        workflow_id = f"reg-{uuid.uuid4()}"
-        initial = {"schema_version": SCHEMA_VERSION, "workflow_id": workflow_id, "idempotency_key": idem,
-                   "document": document, "previous_document": previous_document,
-                   "dispatch_targets": dispatch_targets or [], "status": "RUNNING", "audit": []}
+        initial = new_regulatory_run(document, previous_document, dispatch_targets)
+        workflow_id, idem = initial["workflow_id"], initial["idempotency_key"]
         actual, created = self.store.create_run(workflow_id, "regulatory", None, idem, initial_state=initial)
         if not created:
             return self.store.get_run(actual)

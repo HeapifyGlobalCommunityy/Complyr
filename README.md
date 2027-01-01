@@ -84,6 +84,26 @@ docker compose exec api python -m app.auth_cli create-key \
 
 ---
 
+### RBI ingestion to LangGraph
+
+With `AUTO_PIPELINE_ENABLED=true` (default) and `ORCHESTRATION_BACKEND=postgres` (default), ingestion saves the extracted document version and a `RUNNING` Graph A request in the **same PostgreSQL transaction**, reusing `orchestration_runs` from migration `0010`. It then notifies `app.tasks.run_regulatory_workflow_task` through Celery. Run the `worker` and `beat` services: the existing 30-second orchestration recovery job handles a lost notification or a worker restart. No additional table or migration is needed. Duplicate matching uploads remain unchanged, and persisted-corpus workflow identities are separated from legacy contract-input executions.
+
+Graph A uses the real persisted ingestion/diff adapters and Verifier. Missing model credentials remain visibly degraded and require review; they are not silently replaced by a fully verified result. Publication can pause for an operator decision. No customer profile or tenant subscription is assumed: automatically ingested requests have no Graph B dispatch targets. Tenant enrolment/profile-backed dispatch and verified human identity remain separate integration work. The legacy `/pipeline/trigger` endpoint is preserved and still runs its separate sequential pipeline; it is not this LangGraph path.
+
+Global regulatory operations require **both** the normal `orchestration:read`/`orchestration:write` scope and the explicitly provisioned **`ingestion:write`** operator capability. This also applies to `POST /v1/orchestration/regulatory`. Ordinary `/v1/orchestration/runs/*` routes remain tenant-scoped and do not expose global runs.
+
+| Operator endpoint | Purpose |
+|---|---|
+| `GET /v1/orchestration/regulatory/runs?status=PAUSED` | List global regulatory runs awaiting review |
+| `GET /v1/orchestration/regulatory/runs/{id}` | Inspect a global regulatory run |
+| `GET /v1/orchestration/regulatory/runs/{id}/history` | Read that run's events |
+| `POST /v1/orchestration/regulatory/runs/{id}/resume` | Submit the existing review-decision request |
+| `POST /v1/orchestration/regulatory/runs/{id}/retry` | Retry a failed global regulatory run |
+
+These routes authorize an operator API key; supplied reviewer IDs/roles are **not** verified OIDC human identity. Do not grant the operator capability to ordinary tenant clients. Setting `ORCHESTRATION_BACKEND=sqlite` with automatic ingestion enabled is rejected rather than saving requests that the worker cannot recover; use `AUTO_PIPELINE_ENABLED=false` for manual-only ingestion in that configuration.
+
+Pulling repository changes does not update existing images. After backing up local data, rebuild/restart the relevant services, for example `docker compose up --build -d api worker beat`. API startup applies the repository's migrations. Do not delete the PostgreSQL volume to update the application.
+
 ## 4. SDK Usage (Python & JS/TS)
 
 Both SDKs use a single tenant-scoped API key (`Authorization: Bearer <key>`) and expose the same core operations: `watch`, `check`, `explain`, `map`, `remediate`, `evidence`, `kyc`, and `vendor`.
@@ -170,6 +190,14 @@ Every endpoint (except `/health`, the static `/console` shell, and dev-only docs
 ---
 
 ## 7. Security, Privacy & Sovereign Deployment
+
+### Sanctions screening availability
+
+`POST /v1/kyc/sanctions/screen` returns `verdict: "SCREENING_UNAVAILABLE"`, `screening_status: "UNAVAILABLE"` and `human_review_required: true` if the provider is missing, fails, or violates the provider response contract. `unavailable_reason` is a sanitized code: `PROVIDER_NOT_CONFIGURED`, `PROVIDER_ERROR`, or `INVALID_PROVIDER_RESPONSE`. The endpoint still returns HTTP `200` for this structured outcome; clients must inspect the body and must not interpret transport success or an empty `matches` list as clearance. A successful provider call with no matches remains `CLEAR` with `screening_status: "COMPLETED"`. Caller-supplied false-positive rationale cannot override unavailable screening. This guard does not configure a live provider or verify reviewer identity.
+
+The response adds `screening_status` and `unavailable_reason`; newly generated receipt hashes include both fields. Previously stored receipts are not rewritten.
+
+### Platform controls
 
 - **Multi-Tenant Isolation:** Tenant-bound API keys (never trusting `X-Tenant-ID`), application-level filtering, and native **PostgreSQL Row-Level Security (RLS)** policies (`0012`–`0016`) enforced per transaction via `app.db.set_tenant_context()` / `tenant_session()`. Assurance grant verification enforces tenant match and requires the `X-Assurance-Token` header (query-string tokens disabled).
 - **Human Authentication (OIDC/MFA):** HTTPS-only, TTL-cached JWKS verification supporting Keycloak, Auth0, and Microsoft Entra ID (`app/oidc_auth.py`), with MFA claim checks and role-to-scope RBAC.

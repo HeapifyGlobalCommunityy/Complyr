@@ -83,6 +83,8 @@ def client_and_service(monkeypatch):
     app = FastAPI()
     app.state.orchestration_service = fake
     app.dependency_overrides[orchestration_api.actor] = lambda: "tenant-a"
+    # These tests isolate body validation; operator authorization is covered separately.
+    app.dependency_overrides[orchestration_api.regulatory_operator] = lambda: "test-operator"
     app.include_router(orchestration_api.router)
     return TestClient(app), fake
 

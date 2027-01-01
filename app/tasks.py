@@ -29,6 +29,23 @@ def recover_orchestration_task():
         service.close()
 
 
+@celery_app.task(name="app.tasks.run_regulatory_workflow_task", soft_time_limit=540, time_limit=600)
+def run_regulatory_workflow_task(workflow_id: str):
+    """Wake a committed global Graph A request; existing Beat recovery is the backstop."""
+    from orchestration.service import OrchestrationService
+
+    service = OrchestrationService()
+    try:
+        run = service.status(workflow_id, "")
+        if not run or run["graph"] != "regulatory":
+            raise ValueError("Global regulatory workflow not found")
+        service.execute_background(workflow_id, "")
+        current = service.status(workflow_id, "")
+        return {"workflow_id": workflow_id, "status": current["status"]}
+    finally:
+        service.close()
+
+
 @celery_app.task(name="app.tasks.run_background_check_task")
 def run_background_check_task():
     """Drain one durable request; Beat also wakes jobs missed during outages."""

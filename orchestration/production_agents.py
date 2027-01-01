@@ -8,7 +8,6 @@ from typing import Any
 import httpx
 from sqlalchemy import desc, select
 
-from app.db import SessionLocal
 from app.models import DocumentVersion
 from app.semantic_diff.models import SemanticDiffItem, SemanticDiffJob
 from verifier_agent.verifier.ports import Clause, Document
@@ -68,7 +67,10 @@ def serialize_diff_job(job: SemanticDiffJob) -> dict[str, Any]:
 class SqlAlchemyCorpusRepo:
     """Read-only Verifier corpus backed by ingestion and semantic-diff tables."""
 
-    def __init__(self, session_factory=SessionLocal):
+    def __init__(self, session_factory=None):
+        if session_factory is None:
+            from app.db import SessionLocal
+            session_factory = SessionLocal
         self.session_factory = session_factory
 
     async def get_document(self, document_id: str) -> Document | None:

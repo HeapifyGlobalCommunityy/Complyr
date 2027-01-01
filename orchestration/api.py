@@ -63,6 +63,25 @@ def actor(request: Request) -> str:
     return tenant_id
 
 
+def regulatory_operator(request: Request) -> str:
+    """Global regulatory operations require an explicitly provisioned ingestion writer.
+
+    The shared middleware still enforces the route's orchestration read/write scope.
+    This is operator API-key authorization, not verified human OIDC identity.
+    """
+    tenant = actor(request)
+    if "ingestion:write" not in set(getattr(request.state, "scopes", ()) or ()):
+        raise HTTPException(403, "Global regulatory operations require ingestion:write")
+    return tenant
+
+
+def _global_regulatory_run(service, workflow_id):
+    run = service.status(workflow_id, "")
+    if not run or run["graph"] != "regulatory":
+        raise HTTPException(404, "Global regulatory run not found")
+    return run
+
+
 def _raise_http(exc: Exception):
     if isinstance(exc, PermissionError):
         raise HTTPException(403, str(exc)) from exc
@@ -79,7 +98,7 @@ def _raise_http(exc: Exception):
 def start_regulatory(
     body: StartRegulatory,
     background_tasks: BackgroundTasks,
-    _: str | None = Depends(actor),
+    _: str = Depends(regulatory_operator),
     service: OrchestrationService = Depends(get_service),
 ):
     try:
@@ -90,6 +109,53 @@ def start_regulatory(
         if body.run_async and result and result.get("status") == "RUNNING":
             background_tasks.add_task(service.execute_background, result["workflow_id"], None)
         return result
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.get("/regulatory/runs")
+def list_regulatory_runs(
+    status: str | None = Query(None), limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0), _: str = Depends(regulatory_operator),
+    service: OrchestrationService = Depends(get_service),
+):
+    runs = service.list_runs(tenant_id="", graph="regulatory", status=status, limit=limit, offset=offset)
+    return {"runs": runs, "count": len(runs)}
+
+
+@router.get("/regulatory/runs/{workflow_id}")
+def regulatory_status(workflow_id: str, _: str = Depends(regulatory_operator),
+                      service: OrchestrationService = Depends(get_service)):
+    return _global_regulatory_run(service, workflow_id)
+
+
+@router.get("/regulatory/runs/{workflow_id}/history")
+def regulatory_history(workflow_id: str, _: str = Depends(regulatory_operator),
+                       service: OrchestrationService = Depends(get_service)):
+    _global_regulatory_run(service, workflow_id)
+    # Global events historically use NULL or empty tenant IDs; access is guarded
+    # by the exact global regulatory run above, never by a caller's tenant header.
+    return service.history(workflow_id)
+
+
+@router.post("/regulatory/runs/{workflow_id}/retry")
+def retry_regulatory(workflow_id: str, _: str = Depends(regulatory_operator),
+                     service: OrchestrationService = Depends(get_service)):
+    _global_regulatory_run(service, workflow_id)
+    try:
+        return service.retry(workflow_id, "")
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.post("/regulatory/runs/{workflow_id}/resume")
+def resume_regulatory(workflow_id: str, body: ResumeRequest, _: str = Depends(regulatory_operator),
+                      service: OrchestrationService = Depends(get_service)):
+    _global_regulatory_run(service, workflow_id)
+    try:
+        return service.resume(workflow_id, {**body.model_dump(), "authenticated": True}, "")
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     except Exception as exc:
         _raise_http(exc)
 
