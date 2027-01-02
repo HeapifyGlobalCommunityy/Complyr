@@ -8,9 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from .contracts import utcnow
+from .integration_store import IntegrationStore
 
 
-class WorkflowStore:
+class WorkflowBusy(ValueError):
+    """A live worker already owns the requested PostgreSQL execution lock."""
+
+
+class WorkflowStore(IntegrationStore):
     """Small reliable metadata/event store. Large artifacts stay behind artifact refs."""
 
     def __init__(self, path: str | Path):
@@ -20,6 +25,12 @@ class WorkflowStore:
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript("""
         PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS orchestration_subscriptions (
+          tenant_id TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL, enrolled_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS orchestration_regulatory_inputs (
+          workflow_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL, registered_by TEXT NOT NULL, created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS runs (
           workflow_id TEXT PRIMARY KEY, graph TEXT NOT NULL, tenant_id TEXT,
           idempotency_key TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT,
@@ -252,7 +263,7 @@ class WorkflowStore:
         if tenant_id is not None:
             sql += " AND tenant_id=?"
             args.append(tenant_id)
-        sql += " ORDER BY id"
+        sql += " ORDER BY CASE WHEN status='PENDING' THEN 0 ELSE 1 END, updated_at, id LIMIT 50"
         rows = []
         for row in self.conn.execute(sql, args):
             value = dict(row)
@@ -263,14 +274,14 @@ class WorkflowStore:
     def complete_dispatch(self, outbox_id: int, workflow_id: str):
         self.conn.execute(
             "UPDATE dispatch_outbox SET status='DISPATCHED', assessment_workflow_id=?, attempts=attempts+1, "
-            "last_error=NULL, updated_at=? WHERE id=?",
+            "last_error=NULL, updated_at=? WHERE id=? AND status!='DISPATCHED'",
             (workflow_id, utcnow(), outbox_id),
         )
         self.conn.commit()
 
     def fail_dispatch(self, outbox_id: int, error: str):
         self.conn.execute(
-            "UPDATE dispatch_outbox SET status='RETRY', attempts=attempts+1, last_error=?, updated_at=? WHERE id=?",
+            "UPDATE dispatch_outbox SET status='RETRY', attempts=attempts+1, last_error=?, updated_at=? WHERE id=? AND status!='DISPATCHED'",
             (error[:4000], utcnow(), outbox_id),
         )
         self.conn.commit()

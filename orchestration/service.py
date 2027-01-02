@@ -14,7 +14,7 @@ from langgraph.types import Command
 
 from .contracts import ApprovalDecision, SCHEMA_VERSION, new_regulatory_run, utcnow
 from .graphs import build_assessment_graph, build_regulatory_graph
-from .store import WorkflowStore
+from .store import WorkflowBusy, WorkflowStore
 
 
 ROLE_ALIASES = {
@@ -40,7 +40,8 @@ def serialized_workflow(method):
 
 class OrchestrationService:
     def __init__(self, data_dir: str | Path | None = None, *, database_url: str | None = None,
-                 backend: str | None = None):
+                 backend: str | None = None, profile_repo=None):
+        self.profile_repo = profile_repo
         self.backend = backend or ("sqlite" if data_dir is not None else os.getenv("ORCHESTRATION_BACKEND", "postgres"))
         self.pool = None
         if self.backend == "postgres":
@@ -63,6 +64,7 @@ class OrchestrationService:
                 self.pool.wait(timeout=10)
                 self.store = PostgresWorkflowStore(self.pool)
                 self.store.list_runs(limit=0)  # Fail at startup if Alembic 0010 was not deployed.
+                self.store._rows("SELECT tenant_id FROM orchestration_subscriptions LIMIT 0")
                 self.checkpointer = PostgresSaver(self.pool, serde=JsonPlusSerializer(
                     allowed_msgpack_modules=[("langgraph.types", "Interrupt")]))
                 # Vendor migrations require autocommit (including concurrent indexes).
@@ -252,7 +254,9 @@ class OrchestrationService:
         event = result["verified_change_event"]
         for target in result.get("dispatch_targets", []):
             self.store.enqueue_dispatch(event, target)
-        if result.get("dispatch_targets"):
+        if result.get("ingestion", {}).get("integration_mode") == "real_persisted":
+            self.store.enqueue_subscribers(event, result["workflow_id"])
+        if self.store.dispatch_status(event["event_id"]):
             result["dispatch"] = self.drain_dispatches(event["event_id"])
 
     def _persist(self, workflow_id: str, tenant_id: str | None, result: dict[str, Any]):
@@ -320,10 +324,24 @@ class OrchestrationService:
         No implicit subscription or invented applicability criteria are introduced.
         Publication and this opt-in request are separate durable transactions.
         """
-        from .tenant_integration import validate_profile, validate_regulation, validated_source
+        event, target = self._persisted_target(tenant_id, regulatory_workflow_id, regulation, profiles)
+        # Freeze the first accepted payload, including on RETRY. Repairing an agent
+        # failure retries its workflow; changing facts cannot rewrite an event's history.
+        with self.store.execution_lock(f"tenant-dispatch:{event['event_id']}:{tenant_id}"):
+            existing = self.store.dispatch_payload(event["event_id"], tenant_id)
+            if existing and existing.get("resolve_registered"):
+                row = self.store.dispatch_status(event["event_id"], tenant_id)[0]
+                self.store.freeze_dispatch(row["id"], {"event": event, **target}, explicit_request=True)
+                existing = self.store.dispatch_payload(event["event_id"], tenant_id)
+            if existing is not None and self.key(existing) != self.key({"event": event, **target}):
+                raise ValueError("Dispatch already exists with different input snapshots; use the existing workflow for retry")
+            if existing is None:
+                self.store.enqueue_dispatch(event, target)
+        return event["event_id"]
 
-        run = self.store.get_run(regulatory_workflow_id, "")
-        event, document = validated_source(run)
+    def _persisted_target(self, tenant_id, regulatory_workflow_id, regulation, profiles):
+        from .tenant_integration import validate_profile, validate_regulation, validated_source
+        event, document = validated_source(self.store.get_run(regulatory_workflow_id, ""))
         saved = profiles.get_profile(tenant_id)
         if saved is None:
             raise ValueError("Saved NBFC profile missing; save real tenant facts before dispatch")
@@ -333,43 +351,89 @@ class OrchestrationService:
             "profile_hash": self.key(profile), "regulation_hash": self.key(regulation),
             "regulation_input": "explicit_source_bound_submission"}
         target = {"profile": profile, "regulation": regulation, "integration": integration}
-        # Freeze the first accepted payload, including on RETRY. Repairing an agent
-        # failure retries its workflow; changing facts cannot rewrite an event's history.
-        with self.store.execution_lock(f"tenant-dispatch:{event['event_id']}:{tenant_id}"):
-            existing = self.store.dispatch_payload(event["event_id"], tenant_id)
-            if existing is not None and self.key(existing) != self.key({"event": event, **target}):
-                raise ValueError("Dispatch already exists with different input snapshots; use the existing workflow for retry")
-            if existing is None:
-                self.store.enqueue_dispatch(event, target)
-        return event["event_id"]
+        return event, target
+
+    def _profiles(self):
+        if self.profile_repo is not None:
+            return self.profile_repo
+        if self.backend != "postgres":
+            raise ValueError("Automatic dispatch requires an explicitly configured profile repository")
+        from regulatory.pg_repositories import PostgresProfileRepo
+        return PostgresProfileRepo()
+
+    def subscribe(self, tenant_id, enabled, profiles):
+        if enabled:
+            from .tenant_integration import validate_profile
+            saved = profiles.get_profile(tenant_id)
+            if saved is None:
+                raise ValueError("Save real tenant facts before enabling automatic assessments")
+            validate_profile(tenant_id, saved)
+        return self.store.subscribe(tenant_id, enabled)
+
+    def register_regulation(self, workflow_id, regulation, operator):
+        from .tenant_integration import validated_source, validate_regulation
+        event, document = validated_source(self.store.get_run(workflow_id, ""))
+        value = validate_regulation(regulation, event, document)
+        with self.store.execution_lock("regulatory-input:" + workflow_id):
+            saved = self.store.register_regulation(workflow_id, value, operator)
+        self.store.append_event(workflow_id, None, "regulatory_input.registered",
+            {"regulation_hash": self.key(value), "registered_by": saved["registered_by"],
+             "registered_at": saved["created_at"], "input_origin": "explicit_operator_registration"})
+        return saved
 
     def drain_dispatches(self, event_id: str | None = None, tenant_id: str | None = None):
         results = []
         for item in self.store.pending_dispatches(event_id, tenant_id):
-            payload, tenant_id = item["payload"], item["tenant_id"]
             try:
-                if payload.get("regulation") is None:
-                    raise KeyError(f"regulation missing for tenant {tenant_id}")
-                integration = payload.get("integration")
-                if integration:
-                    from .tenant_integration import validated_source
-                    source_event, _ = validated_source(self.store.get_run(integration["source_workflow_id"], ""))
-                    if (integration.get("mode") != "persisted_tenant_profile" or
-                            self.key(source_event) != self.key(payload["event"]) or
-                            integration.get("profile_hash") != self.key(payload["profile"]) or
-                            integration.get("regulation_hash") != self.key(payload["regulation"])):
-                        raise ValueError("Dispatch input snapshot integrity check failed")
-                result = self.start_assessment(tenant_id, payload["event"], payload["profile"], payload["regulation"],
-                                               integration=integration)
-                if result.get("status") == "FAILED":
-                    raise ValueError("Assessment failed; repair and retry the workflow before completing dispatch")
-                self.store.complete_dispatch(item["id"], result["workflow_id"])
-                results.append({"tenant_id": tenant_id, "outbox_id": item["id"], "result": result})
-            except Exception as exc:
-                self.store.fail_dispatch(item["id"], f"{type(exc).__name__}: {exc}")
-                results.append({"tenant_id": tenant_id, "outbox_id": item["id"],
-                                "error": {"type": type(exc).__name__, "message": str(exc)}})
+                result = self._deliver_dispatch(f"dispatch:{item['id']}", item)
+                if result is not None:
+                    results.append(result)
+            except WorkflowBusy:
+                continue  # Another PostgreSQL worker owns this delivery lock.
         return results
+
+    @serialized_workflow
+    def _deliver_dispatch(self, lock_id, item):
+        tenant_id = item["tenant_id"]
+        current = self.store.dispatch_status(item["event_id"], tenant_id)
+        if not current or current[0]["status"] not in {"PENDING", "RETRY"}:
+            return None
+        payload = self.store.dispatch_payload(item["event_id"], tenant_id)
+        try:
+            if payload.get("resolve_registered"):
+                if not self.store.subscriber_active(tenant_id):
+                    self.store.cancel_dispatch(item["id"])
+                    return {"tenant_id": tenant_id, "outbox_id": item["id"], "status": "CANCELLED"}
+                registered = self.store.registered_regulation(payload["source_workflow_id"])
+                if not registered:
+                    raise ValueError("Registered source-bound regulatory metadata missing; operator registration required")
+                event, target = self._persisted_target(tenant_id, payload["source_workflow_id"],
+                                                       registered["regulation"], self._profiles())
+                self.store.freeze_dispatch(item["id"], {"event": event, **target})
+                payload = self.store.dispatch_payload(event["event_id"], tenant_id)
+                if payload.get("resolve_registered"):
+                    raise ValueError("Subscription dispatch changed during resolution; retry required")
+            if payload.get("regulation") is None:
+                raise KeyError(f"regulation missing for tenant {tenant_id}")
+            integration = payload.get("integration")
+            if integration:
+                from .tenant_integration import validated_source
+                source_event, _ = validated_source(self.store.get_run(integration["source_workflow_id"], ""))
+                if (integration.get("mode") != "persisted_tenant_profile" or
+                        self.key(source_event) != self.key(payload["event"]) or
+                        integration.get("profile_hash") != self.key(payload["profile"]) or
+                        integration.get("regulation_hash") != self.key(payload["regulation"])):
+                    raise ValueError("Dispatch input snapshot integrity check failed")
+            result = self.start_assessment(tenant_id, payload["event"], payload["profile"], payload["regulation"],
+                                           integration=integration)
+            if result.get("status") == "FAILED":
+                raise ValueError("Assessment failed; repair and retry the workflow before completing dispatch")
+            self.store.complete_dispatch(item["id"], result["workflow_id"])
+            return {"tenant_id": tenant_id, "outbox_id": item["id"], "result": result}
+        except Exception as exc:
+            self.store.fail_dispatch(item["id"], f"{type(exc).__name__}: {exc}")
+            return {"tenant_id": tenant_id, "outbox_id": item["id"],
+                    "error": {"type": type(exc).__name__, "message": str(exc)}}
 
     def dispatch_status(self, event_id: str, tenant_id: str | None = None):
         return self.store.dispatch_status(event_id, tenant_id)

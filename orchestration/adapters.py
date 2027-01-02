@@ -4,6 +4,7 @@ import asyncio
 import base64
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
@@ -256,19 +257,64 @@ class RemediationAdapter:
         try:
             from team3_remediation.remediation_agent import RemediationAgent
             from team3_remediation.schemas import ImpactAssessmentInput
-            first = impact["impacts"][0]
-            payload = ImpactAssessmentInput(
-                impact_id=first["impact_id"], regulation_source=impact["regulation_title"],
-                clause_id=first["supporting_clause_id"], clause_text=first["supporting_clause_text"],
-                citations=event.get("citations", [first["supporting_clause_id"]]), nbfc_layer=profile.get("layer") or "UNKNOWN",
-                impacted_product=(profile.get("products_offered") or ["unspecified"])[0], impacted_journey="unspecified",
-                impacted_components=[first["business_area"]], gap_description=first["explanation"],
-                risk_severity=first["severity"], verification_confidence=confidence)
-            result = RemediationAgent().generate_remediation_plan(payload)
+            from team3_remediation.human_review import HumanReviewAgent
+            from team3_remediation.schemas import ReviewStatus
+
+            impacts = impact.get("impacts") or []
+            if not impacts:
+                raise InvalidAgentOutput("No grounded impacts are available for remediation")
+            if len({item["impact_id"] for item in impacts}) != len(impacts):
+                raise InvalidAgentOutput("Impact IDs must be unique")
+            plans = []
+            links = []
+            for item in impacts:
+                citations = [change["citation"] for change in event.get("changes", [])
+                             if change.get("clause_id") == item["supporting_clause_id"] and change.get("citation")]
+                # Preserve explicit contract-input callers, without cross-linking
+                # another clause's citation in the persisted-corpus path.
+                if not citations and any(c.get("clause_id") for c in event.get("changes", [])):
+                    raise InvalidAgentOutput("Impact lacks a matching published clause citation")
+                payload = ImpactAssessmentInput(
+                    impact_id=item["impact_id"], regulation_source=impact["regulation_title"],
+                    clause_id=item["supporting_clause_id"], clause_text=item["supporting_clause_text"],
+                    citations=citations or event.get("citations") or [item["supporting_clause_id"]],
+                    nbfc_layer=profile.get("layer") or "UNKNOWN",
+                    impacted_product=(profile.get("products_offered") or ["unspecified"])[0],
+                    impacted_journey=profile.get("metadata", {}).get("journey") or "unspecified",
+                    impacted_components=[item["business_area"]], gap_description=item["explanation"],
+                    risk_severity=item["severity"], verification_confidence=confidence)
+                plan = RemediationAgent().generate_remediation_plan(payload)
+                plans.append(plan)
+                links.append({"impact_id": item["impact_id"], "clause_id": item["supporting_clause_id"],
+                              "source_plan_id": plan.remediation_id})
+            result = plans[0].model_copy(deep=True)
+            if len(plans) > 1:
+                result.remediation_id = f"REM-{uuid.uuid4().hex.upper()}"
+                result.impact_id = impact["assessment_id"]
+                result.summary = "\n".join(plan.summary for plan in plans)
+                for field in ("policy_redlines", "control_specifications", "tickets", "test_cases", "vendor_items"):
+                    combined = []
+                    for plan in plans:
+                        for artifact in getattr(plan, field):
+                            artifact = artifact.model_copy(deep=True)
+                            # Team templates reuse control/test IDs. Namespace
+                            # copies so the operational action store keeps all.
+                            for key in ("control_id", "ticket_id", "test_id"):
+                                if hasattr(artifact, key):
+                                    setattr(artifact, key, f"{plan.remediation_id}:{getattr(artifact, key)}")
+                            combined.append(artifact)
+                    setattr(result, field, combined)
+                result.assigned_reviewers = sorted({role for plan in plans for role in plan.assigned_reviewers})
+                result.human_review_required = any(plan.human_review_required for plan in plans)
+                result.review_status = (ReviewStatus.BLOCKED_LOW_CONFIDENCE if
+                    any(plan.review_status == ReviewStatus.BLOCKED_LOW_CONFIDENCE for plan in plans) else
+                    ReviewStatus.PENDING_APPROVAL)
             if feedback:
                 for ticket in result.tickets:
                     ticket.acceptance_criteria.append(f"Reviewer Revision: {feedback}")
+            result.audit_hash = HumanReviewAgent().compute_plan_hash(result)
             return {**result.model_dump(mode="json"), "agent_version": self.agent_version,
+                    "impact_plan_links": links, "covered_impact_ids": [item["impact_id"] for item in impacts],
                     "review_feedback": feedback,
                     "implementation_status": "NOT_STARTED", "closure_verified": False}
         except Exception as exc:

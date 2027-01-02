@@ -62,6 +62,16 @@ class PersistedAssessmentRequest(BaseModel):
     regulation: dict
 
 
+class SubscriptionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+class RegulatoryInputRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    regulation: dict
+
+
 def get_profiles(request: Request):
     repository = getattr(request.app.state, "profile_repo", None)
     if repository is None:
@@ -151,6 +161,44 @@ def regulatory_history(workflow_id: str, _: str = Depends(regulatory_operator),
     return service.history(workflow_id)
 
 
+@router.put("/regulatory/runs/{workflow_id}/assessment-input")
+def register_assessment_input(workflow_id: str, body: RegulatoryInputRequest, background_tasks: BackgroundTasks,
+                              operator: str = Depends(regulatory_operator),
+                              service: OrchestrationService = Depends(get_service)):
+    try:
+        value = service.register_regulation(workflow_id, body.regulation, operator)
+        run = service.status(workflow_id, "")
+        event_id = run["result"]["verified_change_event"]["event_id"]
+        background_tasks.add_task(service.drain_dispatches, event_id)
+        return {k: v for k, v in value.items() if k != "payload_json"}
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.get("/regulatory/runs/{workflow_id}/assessment-input")
+def assessment_input(workflow_id: str, _: str = Depends(regulatory_operator),
+                     service: OrchestrationService = Depends(get_service)):
+    _global_regulatory_run(service, workflow_id)
+    value = service.store.registered_regulation(workflow_id)
+    if value is None:
+        raise HTTPException(404, "Source-bound regulatory input is not registered")
+    return {k: v for k, v in value.items() if k != "payload_json"}
+
+
+@router.post("/regulatory/runs/{workflow_id}/assessment-input/propose")
+async def propose_assessment_input(workflow_id: str, _: str = Depends(regulatory_operator),
+                                   service: OrchestrationService = Depends(get_service)):
+    from .regulatory_metadata import propose_metadata
+    from .tenant_integration import validated_source
+    try:
+        event, document = validated_source(service.status(workflow_id, ""))
+        proposal = await propose_metadata(event, document)
+        service.store.append_event(workflow_id, None, "regulatory_input.proposed", proposal)
+        return proposal
+    except Exception as exc:
+        _raise_http(exc)
+
+
 @router.post("/regulatory/runs/{workflow_id}/retry")
 def retry_regulatory(workflow_id: str, _: str = Depends(regulatory_operator),
                      service: OrchestrationService = Depends(get_service)):
@@ -210,6 +258,20 @@ def get_profile(tenant: str = Depends(actor), profiles=Depends(get_profiles)):
     if value is None:
         raise HTTPException(404, "Saved NBFC profile not found")
     return value
+
+
+@router.put("/subscription")
+def subscribe(body: SubscriptionRequest, tenant: str = Depends(actor), profiles=Depends(get_profiles),
+              service: OrchestrationService = Depends(get_service)):
+    try:
+        return service.subscribe(tenant, body.enabled, profiles)
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.get("/subscription")
+def subscription(tenant: str = Depends(actor), service: OrchestrationService = Depends(get_service)):
+    return service.store.subscription(tenant) or {"tenant_id": tenant, "enabled": False}
 
 
 @router.post("/assessments/from-regulatory", status_code=202)

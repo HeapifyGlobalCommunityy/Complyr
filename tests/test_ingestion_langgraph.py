@@ -330,3 +330,117 @@ def test_postgres_real_graph_recovers_committed_ingestion_after_restart(pg_datab
             restarted.close()
     finally:
         resumed.close()
+
+
+def test_postgres_automatic_fanout_multi_impact_and_operational_records(pg_database, tmp_path, monkeypatch):
+    """Real PDFs/agents/PostgreSQL. No live model or official regulatory truth is claimed."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import app.db
+    from app import auth_middleware
+    from app.auth import create_tenant_key
+    from orchestration.service import OrchestrationService
+    from regulatory.pg_repositories import PostgresProfileRepo
+    from tests.test_orchestration import profile
+    from compliance.router import router as compliance_router
+    from team3_remediation.api import router as remediation_router
+    import team3_remediation.store as remediation_store
+    from team3_remediation.human_review import HumanReviewAgent
+    from team3_remediation.schemas import ReviewStatus
+
+    url, engine = pg_database
+    factory = sessionmaker(engine, expire_on_commit=False)
+    for module in (app.db, crawler, auth_middleware, remediation_store):
+        monkeypatch.setattr(module, "SessionLocal", factory)
+    monkeypatch.setattr(settings, "document_storage_dir", str(tmp_path / "artifacts"))
+    monkeypatch.setattr(settings, "auto_pipeline_enabled", True)
+    monkeypatch.setattr(settings, "nvidia_api_key", "")
+    for variable in ("NVIDIA_API_KEY", "VERIFIER_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(celery_app, "send_task", lambda *a, **kw: None)  # Explicit lost wake-up double.
+    tenant = "synthetic-auto-" + uuid.uuid4().hex[:12]
+    with factory() as session:
+        raw_key = create_tenant_key(session, tenant_id=tenant, tenant_name="Synthetic automatic test",
+            key_name="test-only", scopes=["orchestration:read", "orchestration:write", "applicability:read", "remediation:read"])
+    profiles = PostgresProfileRepo(factory)
+    profiles.set_profile(tenant, profile(tenant))
+    worker = OrchestrationService(database_url=url, profile_repo=profiles)
+    try:
+        worker.subscribe(tenant, True, profiles)
+        source = candidate()
+        source.url = f"https://rbi.org.in/synthetic-auto-{uuid.uuid4().hex}.pdf"
+        for body in ("1. Evidence\nThe entity may maintain evidence.",
+                     "1. Evidence\nThe entity shall maintain evidence within 30 days."):
+            crawler.process_pdf_content(source, pdf(body))
+        with factory() as session:
+            pending = session.execute(text("SELECT workflow_id,initial_json FROM orchestration_runs WHERE graph='regulatory' "
+                "ORDER BY created_at DESC")).mappings().all()
+        workflow = next(row["workflow_id"] for row in pending
+            if json.loads(row["initial_json"])["document"]["source_url"] == source.url)
+        worker.execute_background(workflow, "")
+        assert worker.status(workflow, "")["status"] == "PAUSED"
+        published = worker.resume(workflow, {"decision": "APPROVED", "reviewer_id": "synthetic-operator",
+            "reviewer_role": "HEAD_OF_COMPLIANCE", "authenticated": True}, "")
+        event = published["verified_change_event"]
+        rows = worker.dispatch_status(event["event_id"], tenant)
+        assert rows[0]["status"] == "RETRY" and "metadata missing" in rows[0]["last_error"]
+        document = published["ingestion"]["document"]
+        structured = {"id": str(event["document_id"]), "title": document["title"], "source_url": document["source_url"],
+            "circular_number": "SYNTHETIC-AUTO-ONLY", "issue_date": document.get("publication_date") or "2026-01-01",
+            "effective_date": "2026-02-01", "summary": "Synthetic evidence retention test", "is_sample_data": True,
+            "document_scope_criteria": {"target_layers": ["NBFC-ML"]},
+            "clauses": [{"clause_id": c["clause_id"], "clause_number": c["clause_id"],
+                "heading": "Synthetic retention test", "text": c["new_text_span"], "criteria": {},
+                "affected_business_areas": ["REPORTING_PROCESSES", "INTERNAL_CONTROLS"],
+                "default_severity": "HIGH", "recommended_action_templates": ["Synthetic: update retention control"]}
+                for c in event["changes"]]}
+        worker.register_regulation(workflow, structured, "synthetic-operator")
+        worker.close()  # Lose the notification again; another worker must resolve the reference.
+        worker = OrchestrationService(database_url=url, profile_repo=profiles)
+        worker.recover_pending()
+        rows = worker.dispatch_status(event["event_id"], tenant)
+        assert rows[0]["status"] == "DISPATCHED", rows
+        assessment_id = rows[0]["assessment_workflow_id"]
+        paused = worker.status(assessment_id, tenant)
+        assert paused["status"] == "PAUSED"
+        approval = {"decision": "APPROVED", "reviewer_id": "synthetic-compliance",
+                    "reviewer_role": "Compliance", "authenticated": True}
+        drafted = worker.resume(assessment_id, approval, tenant)
+        assert len(drafted["impact"]["impacts"]) >= 2
+        assert set(drafted["remediation"]["covered_impact_ids"]) == {i["impact_id"] for i in drafted["impact"]["impacts"]}
+        approved = worker.resume(assessment_id, {**approval, "reviewer_id": "synthetic-cro", "reviewer_role": "CRO"}, tenant)
+        assert approved["status"] == "PLAN_APPROVED"
+        remediation_id = approved["remediation"]["remediation_id"]
+        app = FastAPI()
+        app.state.assessment_repo = __import__("regulatory.pg_repositories", fromlist=["PostgresAssessmentRepo"]).PostgresAssessmentRepo(factory)
+        app.state.audit_repo = __import__("regulatory.pg_repositories", fromlist=["PostgresAuditRepo"]).PostgresAuditRepo(factory)
+        app.state.compliance_service = None
+        app.state.job_manager = None
+        app.middleware("http")(auth_middleware.authenticate_scoped_request)
+        app.include_router(compliance_router)
+        app.include_router(remediation_router)
+        headers = {"Authorization": "Bearer " + raw_key}
+        with TestClient(app) as client:
+            check = client.get(f"/v1/compliance/checks/{assessment_id}", headers=headers)
+            assert check.status_code == 200, check.text
+            assert check.json()["status"] == "PENDING_REVIEW"  # Degraded model stays visible after human approval.
+            assert len(check.json()["impacted_obligations"]) == len(approved["impact"]["impacts"])
+            plan = client.get(f"/v1/compliance/remediate/{remediation_id}", headers=headers)
+            assert plan.status_code == 200, plan.text
+            assert plan.json()["review_status"] == "PENDING_APPROVAL"
+            assert plan.json()["closure_verified"] is False
+            assert len(plan.json()["tickets"]) == len(approved["remediation"]["tickets"])
+        # Existing full operational quorum is preserved, then replay cannot erase it.
+        for index, role in enumerate(plan.json()["assigned_reviewers"]):
+            operational = remediation_store.record_human_decision_transactionally(
+                remediation_id, tenant, HumanReviewAgent(), f"synthetic-reviewer-{index}", role,
+                ReviewStatus.APPROVED, "Synthetic approval for integration test")
+        assert operational.review_status == ReviewStatus.APPROVED
+        worker._persist(assessment_id, tenant, approved)
+        assert remediation_store.get_plan(remediation_id, tenant).review_status == ReviewStatus.APPROVED
+        actions = remediation_store.create_actions_for_plan(remediation_id, tenant)
+        assert len([a for a in actions if a.artifact_type == "ticket"]) == len(approved["remediation"]["tickets"])
+        worker.recover_pending()
+        assert len(worker.list_runs(tenant_id=tenant, graph="assessment")) == 1
+    finally:
+        worker.close()

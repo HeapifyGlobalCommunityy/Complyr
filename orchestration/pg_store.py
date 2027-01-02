@@ -8,7 +8,7 @@ import hashlib
 import json
 
 from .contracts import utcnow
-from .store import WorkflowStore
+from .store import WorkflowBusy, WorkflowStore
 
 
 class PostgresWorkflowStore(WorkflowStore):
@@ -31,7 +31,7 @@ class PostgresWorkflowStore(WorkflowStore):
             acquired = conn.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS acquired",
                                     (workflow_id,)).fetchone()["acquired"]
             if not acquired:
-                raise ValueError("workflow is already executing; retry later")
+                raise WorkflowBusy("workflow is already executing; retry later")
             try:
                 yield
             finally:
@@ -72,6 +72,9 @@ class PostgresWorkflowStore(WorkflowStore):
                              "(workflow_id,tenant_id,event_type,payload_json,payload_hash,created_at) VALUES (%s,%s,%s,%s,%s,%s) "
                              "ON CONFLICT (workflow_id,event_type,payload_hash) DO NOTHING",
                              (workflow_id, tenant_id, event["event"], raw, hashlib.sha256(raw.encode()).hexdigest(), utcnow()))
+            if tenant_id and result.get("nbfc_profile"):
+                from .projections import project_assessment
+                project_assessment(conn, tenant_id, status, result)
             change = result.get("verified_change_event")
             if status == "COMPLETED" and change:
                 for target in result.get("dispatch_targets", []):
@@ -81,6 +84,11 @@ class PostgresWorkflowStore(WorkflowStore):
                                  "VALUES (%s,%s,%s,'PENDING',0,%s,%s) ON CONFLICT (event_id,tenant_id) DO NOTHING",
                                  (change["event_id"], target["profile"]["id"],
                                   json.dumps({"event": change, **target}, sort_keys=True, default=str), now, now))
+                # Subscription references commit atomically with publication,
+                # including when metadata/profile resolution must wait and retry.
+                if result.get("ingestion", {}).get("integration_mode") == "real_persisted":
+                    from .integration_store import enqueue_postgres_subscribers
+                    enqueue_postgres_subscribers(conn, change, workflow_id)
 
     def get_run(self, workflow_id, tenant_id=None):
         sql = "SELECT * FROM orchestration_runs WHERE workflow_id=%s"
@@ -165,7 +173,8 @@ class PostgresWorkflowStore(WorkflowStore):
         if tenant_id is not None:
             sql += " AND tenant_id=%s"
             args.append(tenant_id)
-        return [{**row, "payload": json.loads(row["payload_json"])} for row in self._rows(sql + " ORDER BY id", args)]
+        return [{**row, "payload": json.loads(row["payload_json"])} for row in self._rows(
+            sql + " ORDER BY CASE WHEN status='PENDING' THEN 0 ELSE 1 END, updated_at, id LIMIT 50", args)]
 
     def complete_dispatch(self, outbox_id, workflow_id):
         self._write("UPDATE orchestration_dispatch_outbox SET status='DISPATCHED',assessment_workflow_id=%s, "
