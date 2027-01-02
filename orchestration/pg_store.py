@@ -145,9 +145,16 @@ class PostgresWorkflowStore(WorkflowStore):
             "payload_json=CASE WHEN orchestration_dispatch_outbox.status='RETRY' THEN excluded.payload_json "
             "ELSE orchestration_dispatch_outbox.payload_json END, "
             "status=CASE WHEN orchestration_dispatch_outbox.status='RETRY' THEN 'PENDING' "
-            "ELSE orchestration_dispatch_outbox.status END, updated_at=excluded.updated_at",
+            "ELSE orchestration_dispatch_outbox.status END, updated_at=excluded.updated_at "
+            "WHERE COALESCE(orchestration_dispatch_outbox.payload_json::jsonb #>> '{integration,mode}', '') "
+            "!= 'persisted_tenant_profile'",
             (event["event_id"], target["profile"]["id"], json.dumps({"event": event, **target}, sort_keys=True, default=str), now, now),
         ) == 1
+
+    def dispatch_payload(self, event_id, tenant_id):
+        rows = self._rows("SELECT payload_json FROM orchestration_dispatch_outbox WHERE event_id=%s AND tenant_id=%s",
+                          (event_id, tenant_id))
+        return json.loads(rows[0]["payload_json"]) if rows else None
 
     def pending_dispatches(self, event_id=None, tenant_id=None):
         sql = "SELECT * FROM orchestration_dispatch_outbox WHERE status IN ('PENDING','RETRY')"

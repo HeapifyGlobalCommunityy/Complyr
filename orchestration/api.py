@@ -56,6 +56,19 @@ class ResumeRequest(BaseModel):
     comments: str = ""
 
 
+class PersistedAssessmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    regulatory_workflow_id: str = Field(min_length=1)
+    regulation: dict
+
+
+def get_profiles(request: Request):
+    repository = getattr(request.app.state, "profile_repo", None)
+    if repository is None:
+        raise HTTPException(503, "tenant profile repository is not initialized")
+    return repository
+
+
 def actor(request: Request) -> str:
     tenant_id = getattr(request.state, "tenant_id", None)
     if not tenant_id:
@@ -176,6 +189,40 @@ def start_assessment(
         if body.run_async and result and result.get("status") == "RUNNING":
             background_tasks.add_task(service.execute_background, result["workflow_id"], tenant)
         return result
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.put("/profile")
+def save_profile(body: ProfileIn, tenant: str = Depends(actor), profiles=Depends(get_profiles)):
+    from .tenant_integration import validate_profile
+    try:
+        value = validate_profile(tenant, body.model_dump())
+        profiles.set_profile(tenant, value)
+        return value
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@router.get("/profile")
+def get_profile(tenant: str = Depends(actor), profiles=Depends(get_profiles)):
+    value = profiles.get_profile(tenant)
+    if value is None:
+        raise HTTPException(404, "Saved NBFC profile not found")
+    return value
+
+
+@router.post("/assessments/from-regulatory", status_code=202)
+def assess_published_change(body: PersistedAssessmentRequest, background_tasks: BackgroundTasks,
+                            tenant: str = Depends(actor), profiles=Depends(get_profiles),
+                            service: OrchestrationService = Depends(get_service)):
+    try:
+        event_id = service.enqueue_persisted_assessment(
+            tenant, body.regulatory_workflow_id, body.regulation, profiles)
+        # Durable outbox is committed before scheduling. Beat can recover if this
+        # in-process notification is lost; it is not the persistence mechanism.
+        background_tasks.add_task(service.drain_dispatches, event_id, tenant)
+        return {"event_id": event_id, "dispatch": service.dispatch_status(event_id, tenant)}
     except Exception as exc:
         _raise_http(exc)
 

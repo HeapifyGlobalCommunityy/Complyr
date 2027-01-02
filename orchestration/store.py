@@ -231,11 +231,17 @@ class WorkflowStore:
             "ON CONFLICT(event_id,tenant_id) DO UPDATE SET "
             "payload_json=CASE WHEN dispatch_outbox.status='RETRY' THEN excluded.payload_json ELSE dispatch_outbox.payload_json END, "
             "status=CASE WHEN dispatch_outbox.status='RETRY' THEN 'PENDING' ELSE dispatch_outbox.status END, "
-            "updated_at=excluded.updated_at",
+            "updated_at=excluded.updated_at "
+            "WHERE COALESCE(json_extract(dispatch_outbox.payload_json, '$.integration.mode'), '') != 'persisted_tenant_profile'",
             (event["event_id"], tenant_id, payload, now, now),
         )
         self.conn.commit()
         return cursor.rowcount == 1
+
+    def dispatch_payload(self, event_id: str, tenant_id: str):
+        row = self.conn.execute("SELECT payload_json FROM dispatch_outbox WHERE event_id=? AND tenant_id=?",
+                                (event_id, tenant_id)).fetchone()
+        return json.loads(row["payload_json"]) if row else None
 
     def pending_dispatches(self, event_id: str | None = None, tenant_id: str | None = None) -> list[dict[str, Any]]:
         sql = "SELECT * FROM dispatch_outbox WHERE status IN ('PENDING','RETRY')"

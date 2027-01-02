@@ -88,7 +88,7 @@ docker compose exec api python -m app.auth_cli create-key \
 
 With `AUTO_PIPELINE_ENABLED=true` (default) and `ORCHESTRATION_BACKEND=postgres` (default), ingestion saves the extracted document version and a `RUNNING` Graph A request in the **same PostgreSQL transaction**, reusing `orchestration_runs` from migration `0010`. It then notifies `app.tasks.run_regulatory_workflow_task` through Celery. Run the `worker` and `beat` services: the existing 30-second orchestration recovery job handles a lost notification or a worker restart. No additional table or migration is needed. Duplicate matching uploads remain unchanged, and persisted-corpus workflow identities are separated from legacy contract-input executions.
 
-Graph A uses the real persisted ingestion/diff adapters and Verifier. Missing model credentials remain visibly degraded and require review; they are not silently replaced by a fully verified result. Publication can pause for an operator decision. No customer profile or tenant subscription is assumed: automatically ingested requests have no Graph B dispatch targets. Tenant enrolment/profile-backed dispatch and verified human identity remain separate integration work. The legacy `/pipeline/trigger` endpoint is preserved and still runs its separate sequential pipeline; it is not this LangGraph path.
+Graph A uses the real persisted ingestion/diff adapters and Verifier. Missing model credentials remain visibly degraded and require review; they are not silently replaced by a fully verified result. Publication can pause for an operator decision. No customer profile or tenant subscription is assumed: automatically ingested requests have no Graph B dispatch targets. A tenant can explicitly request profile-backed dispatch as described below; automatic tenant enrolment and verified human identity remain separate integration work. The legacy `/pipeline/trigger` endpoint is preserved and still runs its separate sequential pipeline; it is not this LangGraph path.
 
 Global regulatory operations require **both** the normal `orchestration:read`/`orchestration:write` scope and the explicitly provisioned **`ingestion:write`** operator capability. This also applies to `POST /v1/orchestration/regulatory`. Ordinary `/v1/orchestration/runs/*` routes remain tenant-scoped and do not expose global runs.
 
@@ -103,6 +103,34 @@ Global regulatory operations require **both** the normal `orchestration:read`/`o
 These routes authorize an operator API key; supplied reviewer IDs/roles are **not** verified OIDC human identity. Do not grant the operator capability to ordinary tenant clients. Setting `ORCHESTRATION_BACKEND=sqlite` with automatic ingestion enabled is rejected rather than saving requests that the worker cannot recover; use `AUTO_PIPELINE_ENABLED=false` for manual-only ingestion in that configuration.
 
 Pulling repository changes does not update existing images. After backing up local data, rebuild/restart the relevant services, for example `docker compose up --build -d api worker beat`. API startup applies the repository's migrations. Do not delete the PostgreSQL volume to update the application.
+
+### Saved tenant profile to Graph B
+
+The new explicit tenant path uses the existing PostgreSQL `reg_tenant_profiles`, workflow/checkpoint, event and dispatch-outbox tables; no migration is added. Use a tenant key with `orchestration:write` for writes and `orchestration:read` for status:
+
+| Endpoint | Behavior |
+|---|---|
+| `PUT /v1/orchestration/profile` | Save tenant-supplied NBFC facts using the real Applicability agent schema; `id` must equal the authenticated tenant. Unknown facts stay unknown. |
+| `GET /v1/orchestration/profile` | Read the authenticated tenant's saved profile. |
+| `POST /v1/orchestration/assessments/from-regulatory` | Accept `{ "regulatory_workflow_id": "reg-...", "regulation": { ... } }`, load the published real Graph A event and saved profile, and durably queue Graph B (`202`). Caller-supplied events/profiles are rejected on this route. |
+| `GET /v1/orchestration/events/{event_id}/dispatch` | Inspect tenant-scoped delivery status and the assessment workflow ID. `DISPATCHED` means handed to Graph B, not approved or closed. |
+| `GET /v1/orchestration/runs/{workflow_id}` | Read persisted applicability, impact, verification, remediation and review state. |
+
+The structured `regulation` is **explicit caller-authored input**, not automatically extracted or independently verified legal scope. It must use the real `RegulatoryDocument` schema in `Applicability-Agent/compli_core/models/regulation.py`: `id` equals the published corpus `document_id`; title/source URL match the persisted document; issue/effective dates and circular reference must be supplied. Its clauses must exactly cover the published changed clause IDs/text. Explicit document/clause scope criteria and supported affected business areas are required. Missing metadata, deleted-only changes without new text, contract-input publications and unapproved deterministic-only events fail visibly. This validation proves source-text linkage, not the correctness of scope rules or business-area assignments.
+
+The first accepted profile/regulation snapshots and their hashes are frozen in the durable outbox and retained in Graph B state/audit history. Duplicate requests reuse delivery; different snapshots for the same event/tenant are rejected. Beat recovery drains accepted requests after a lost notification or restart. Failed assessments require the existing workflow retry endpoint before delivery retry. Impact/remediation remain in orchestration workflow state; this does not synchronize them into the separate `/v1/compliance/checks` or remediation-management APIs, create tickets in external systems, or prove closure. Existing contract-input endpoints remain available and separate. Automatic fan-out still needs an agreed tenant enrolment policy and trustworthy structured regulatory metadata.
+
+For PowerShell, with `$headers` containing the tenant bearer key and files containing actual approved inputs:
+
+```powershell
+Invoke-RestMethod -Method Put -Uri 'http://127.0.0.1:8000/v1/orchestration/profile' -Headers $headers -ContentType 'application/json' -Body (Get-Content -Raw .\nbfc-profile.json)
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/v1/orchestration/assessments/from-regulatory' -Headers $headers -ContentType 'application/json' -Body (Get-Content -Raw .\assessment-request.json)
+# Use event_id from the 202 response; then use assessment_workflow_id from dispatch status.
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/v1/orchestration/events/$eventId/dispatch" -Headers $headers
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/v1/orchestration/runs/$workflowId" -Headers $headers
+```
+
+Validation: `python -m pytest tests/test_tenant_assessment_integration.py tests/test_ingestion_langgraph.py -q`. The real PDF/PostgreSQL/authentication/restart case requires a disposable `COMPLYR_TEST_DATABASE_URL` whose database name starts with `complyr_test`; it applies and rolls back migrations. Never point it at application data. Without this variable, PostgreSQL execution is explicitly skipped. The test uses synthetic source documents and real agents with model credentials disabled, so it proves the degraded-mode review path rather than live model entailment or legal accuracy.
 
 ## 4. SDK Usage (Python & JS/TS)
 

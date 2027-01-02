@@ -256,5 +256,77 @@ def test_postgres_real_graph_recovers_committed_ingestion_after_restart(pg_datab
             "reviewer_role": "HEAD_OF_COMPLIANCE", "authenticated": True}, "")
         assert result["status"] == "COMPLETED"
         assert resumed.list_runs(graph="assessment") == []
+        # Real tenant integration: actual key authentication, saved PostgreSQL
+        # profile, exact published clauses, real agents and review checkpoints.
+        # All regulatory metadata/facts below are explicitly synthetic test input;
+        # no model endpoint or live RBI fetch is substituted or claimed.
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from app import auth_middleware
+        from app.auth import create_tenant_key
+        from orchestration.api import router
+        from regulatory.pg_repositories import PostgresProfileRepo
+        from tests.test_orchestration import profile
+
+        tenant = "synthetic-integration-" + uuid.uuid4().hex[:12]
+        with factory() as session:
+            raw_key = create_tenant_key(session, tenant_id=tenant, tenant_name="Synthetic integration test",
+                key_name="test-only", scopes=["orchestration:read", "orchestration:write"])
+        monkeypatch.setattr(auth_middleware, "SessionLocal", factory)
+        app = FastAPI()
+        app.state.orchestration_service = resumed
+        app.state.profile_repo = PostgresProfileRepo(factory)
+        app.middleware("http")(auth_middleware.authenticate_scoped_request)
+        app.include_router(router)
+        headers = {"Authorization": "Bearer " + raw_key}
+        published = result["verified_change_event"]
+        document = result["ingestion"]["document"]
+        structured = {"id": str(published["document_id"]), "title": document["title"],
+            "source_url": document["source_url"], "circular_number": "SYNTHETIC-TEST-ONLY",
+            "issue_date": document.get("publication_date") or "2026-01-01",
+            "effective_date": "2026-02-01", "summary": "Synthetic evidence retention test",
+            "is_sample_data": True, "document_scope_criteria": {"target_layers": ["NBFC-ML"]},
+            "clauses": [{"clause_id": change["clause_id"], "clause_number": change["clause_id"],
+                "heading": "Synthetic evidence retention", "text": change["new_text_span"],
+                "criteria": {},
+                "affected_business_areas": ["REPORTING_PROCESSES"], "default_severity": "HIGH",
+                "recommended_action_templates": ["Synthetic: update evidence retention control"]}
+                for change in published["changes"]]}
+        body = {"regulatory_workflow_id": result["workflow_id"], "regulation": structured}
+        with TestClient(app) as client:
+            assert client.put("/v1/orchestration/profile", json=profile(tenant)).status_code == 401
+            assert client.put("/v1/orchestration/profile", json=profile("other-tenant"), headers=headers).status_code == 403
+            assert client.put("/v1/orchestration/profile", json=profile(tenant), headers=headers).status_code == 200
+            assert PostgresProfileRepo(factory).get_profile(tenant)["id"] == tenant
+            accepted = client.post("/v1/orchestration/assessments/from-regulatory", json=body, headers=headers)
+            assert accepted.status_code == 202, accepted.text
+            rows = client.get(f"/v1/orchestration/events/{published['event_id']}/dispatch", headers=headers).json()
+            assert len(rows) == 1 and rows[0]["status"] == "DISPATCHED", rows
+            workflow = rows[0]["assessment_workflow_id"]
+            assessment = resumed.status(workflow, tenant)
+            assert assessment["status"] == "PAUSED", assessment["result"]
+            assert assessment["result"]["verification"]["verification_mode"] == "deterministic_only"
+            assert assessment["result"]["integration"]["mode"] == "persisted_tenant_profile"
+            assert accepted.json()["event_id"] == published["event_id"]
+            assert client.post("/v1/orchestration/assessments/from-regulatory", json=body, headers=headers).status_code == 202
+            assert len(resumed.list_runs(tenant_id=tenant, graph="assessment")) == 1
+        resumed.close()
+        restarted = OrchestrationService(database_url=url)
+        try:
+            approval = {"decision": "APPROVED", "reviewer_id": "synthetic-compliance",
+                        "reviewer_role": "Compliance", "authenticated": True}
+            drafted = restarted.resume(workflow, approval, tenant)
+            assert "__interrupt__" in drafted and drafted["remediation"]["tickets"]
+            assert drafted["impact"]["is_sample_data"] is True
+            final = restarted.resume(workflow, {**approval, "reviewer_id": "synthetic-cro",
+                                     "reviewer_role": "CRO"}, tenant)
+            assert final["status"] == "PLAN_APPROVED"
+            assert final["closure"]["verified_closure"] is False
+            assert restarted.status(workflow, tenant)["result"]["remediation"] == final["remediation"]
+            assert any(e["event_type"] == "assessment.inputs_bound" for e in restarted.history(workflow, tenant))
+            assert restarted.status(workflow, "other-tenant") is None
+            assert restarted.drain_dispatches(published["event_id"], tenant) == []
+        finally:
+            restarted.close()
     finally:
         resumed.close()

@@ -78,6 +78,7 @@ class AssessmentState(TypedDict):
     verified_change_event: dict[str, Any]
     nbfc_profile: dict[str, Any]
     regulation: dict[str, Any]
+    integration: NotRequired[dict[str, Any]]
     applicability: NotRequired[dict[str, Any]]
     impact: NotRequired[dict[str, Any]]
     verification: NotRequired[dict[str, Any]]

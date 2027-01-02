@@ -116,6 +116,7 @@ class OrchestrationService:
         regulation: dict[str, Any],
         *,
         run_async: bool = False,
+        integration: dict[str, Any] | None = None,
     ):
         if not tenant_id or profile.get("id") != tenant_id:
             raise PermissionError("tenant_id must match the NBFC profile boundary")
@@ -124,9 +125,16 @@ class OrchestrationService:
         initial = {"schema_version": SCHEMA_VERSION, "workflow_id": workflow_id, "tenant_id": tenant_id,
                    "idempotency_key": idem, "verified_change_event": event, "nbfc_profile": profile,
                    "regulation": regulation, "status": "RUNNING", "audit": []}
+        if integration:
+            initial["integration"] = integration
+            initial["audit"] = [{"at": utcnow(), "event": "assessment.inputs_bound",
+                "workflow_id": workflow_id, "tenant_id": tenant_id, "details": integration}]
         actual, created = self.store.create_run(workflow_id, "assessment", tenant_id, idem, initial_state=initial)
         if not created:
-            return self.store.get_run(actual, tenant_id)
+            existing = self.store.get_run(actual, tenant_id)
+            if integration and (existing.get("initial_state") or {}).get("integration") != integration:
+                raise ValueError("Existing assessment has different input provenance; it cannot be silently replaced")
+            return existing
         if run_async:
             return self.store.get_run(workflow_id, tenant_id)
         return self._run_created(workflow_id, tenant_id)
@@ -305,6 +313,36 @@ class OrchestrationService:
             self.store.enqueue_dispatch(event, target)
         return self.drain_dispatches(event["event_id"])
 
+    def enqueue_persisted_assessment(self, tenant_id: str, regulatory_workflow_id: str,
+                                     regulation: dict[str, Any], profiles):
+        """Explicit tenant request; immutable snapshots survive worker/API restarts.
+
+        No implicit subscription or invented applicability criteria are introduced.
+        Publication and this opt-in request are separate durable transactions.
+        """
+        from .tenant_integration import validate_profile, validate_regulation, validated_source
+
+        run = self.store.get_run(regulatory_workflow_id, "")
+        event, document = validated_source(run)
+        saved = profiles.get_profile(tenant_id)
+        if saved is None:
+            raise ValueError("Saved NBFC profile missing; save real tenant facts before dispatch")
+        profile = validate_profile(tenant_id, saved)
+        regulation = validate_regulation(regulation, event, document)
+        integration = {"mode": "persisted_tenant_profile", "source_workflow_id": regulatory_workflow_id,
+            "profile_hash": self.key(profile), "regulation_hash": self.key(regulation),
+            "regulation_input": "explicit_source_bound_submission"}
+        target = {"profile": profile, "regulation": regulation, "integration": integration}
+        # Freeze the first accepted payload, including on RETRY. Repairing an agent
+        # failure retries its workflow; changing facts cannot rewrite an event's history.
+        with self.store.execution_lock(f"tenant-dispatch:{event['event_id']}:{tenant_id}"):
+            existing = self.store.dispatch_payload(event["event_id"], tenant_id)
+            if existing is not None and self.key(existing) != self.key({"event": event, **target}):
+                raise ValueError("Dispatch already exists with different input snapshots; use the existing workflow for retry")
+            if existing is None:
+                self.store.enqueue_dispatch(event, target)
+        return event["event_id"]
+
     def drain_dispatches(self, event_id: str | None = None, tenant_id: str | None = None):
         results = []
         for item in self.store.pending_dispatches(event_id, tenant_id):
@@ -312,7 +350,17 @@ class OrchestrationService:
             try:
                 if payload.get("regulation") is None:
                     raise KeyError(f"regulation missing for tenant {tenant_id}")
-                result = self.start_assessment(tenant_id, payload["event"], payload["profile"], payload["regulation"])
+                integration = payload.get("integration")
+                if integration:
+                    from .tenant_integration import validated_source
+                    source_event, _ = validated_source(self.store.get_run(integration["source_workflow_id"], ""))
+                    if (integration.get("mode") != "persisted_tenant_profile" or
+                            self.key(source_event) != self.key(payload["event"]) or
+                            integration.get("profile_hash") != self.key(payload["profile"]) or
+                            integration.get("regulation_hash") != self.key(payload["regulation"])):
+                        raise ValueError("Dispatch input snapshot integrity check failed")
+                result = self.start_assessment(tenant_id, payload["event"], payload["profile"], payload["regulation"],
+                                               integration=integration)
                 if result.get("status") == "FAILED":
                     raise ValueError("Assessment failed; repair and retry the workflow before completing dispatch")
                 self.store.complete_dispatch(item["id"], result["workflow_id"])
