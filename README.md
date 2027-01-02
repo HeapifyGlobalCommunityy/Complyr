@@ -84,6 +84,87 @@ docker compose exec api python -m app.auth_cli create-key \
 
 ---
 
+### RBI ingestion to LangGraph
+
+With `AUTO_PIPELINE_ENABLED=true` (default) and `ORCHESTRATION_BACKEND=postgres` (default), ingestion saves the extracted document version and a `RUNNING` Graph A request in the **same PostgreSQL transaction**, reusing `orchestration_runs` from migration `0010`. It then notifies `app.tasks.run_regulatory_workflow_task` through Celery. Run the `worker` and `beat` services: the existing 30-second orchestration recovery job handles a lost notification or a worker restart. Deploy all migrations through `0017` before running the updated workers. Duplicate matching uploads remain unchanged, and persisted-corpus workflow identities are separated from legacy contract-input executions.
+
+Graph A uses the real persisted ingestion/diff adapters and Verifier. Missing model credentials remain visibly degraded and require review; they are not silently replaced by a fully verified result. Publication can pause for an operator decision. Tenants can explicitly request profile-backed assessments or opt into automatic dispatch at publication. Automatic delivery waits visibly for registered regulatory metadata and real saved tenant facts. Verified human identity remains separate integration work. The legacy `/pipeline/trigger` endpoint is preserved and still runs its separate sequential pipeline; it is not this LangGraph path.
+
+Global regulatory operations require **both** the normal `orchestration:read`/`orchestration:write` scope and the explicitly provisioned **`ingestion:write`** operator capability. This also applies to `POST /v1/orchestration/regulatory`. Ordinary `/v1/orchestration/runs/*` routes remain tenant-scoped and do not expose global runs.
+
+| Operator endpoint | Purpose |
+|---|---|
+| `GET /v1/orchestration/regulatory/runs?status=PAUSED` | List global regulatory runs awaiting review |
+| `GET /v1/orchestration/regulatory/runs/{id}` | Inspect a global regulatory run |
+| `GET /v1/orchestration/regulatory/runs/{id}/history` | Read that run's events |
+| `POST /v1/orchestration/regulatory/runs/{id}/resume` | Submit the existing review-decision request |
+| `POST /v1/orchestration/regulatory/runs/{id}/retry` | Retry a failed global regulatory run |
+
+These routes authorize an operator API key; supplied reviewer IDs/roles are **not** verified OIDC human identity. Do not grant the operator capability to ordinary tenant clients. Setting `ORCHESTRATION_BACKEND=sqlite` with automatic ingestion enabled is rejected rather than saving requests that the worker cannot recover; use `AUTO_PIPELINE_ENABLED=false` for manual-only ingestion in that configuration.
+
+Pulling repository changes does not update existing images. After backing up local data, rebuild/restart the relevant services, for example `docker compose up --build -d api worker beat`. API startup applies the repository's migrations. Do not delete the PostgreSQL volume to update the application.
+
+### Saved tenant profile to Graph B
+
+The explicit tenant path uses PostgreSQL `reg_tenant_profiles`, workflow/checkpoint, event and dispatch-outbox tables. Automatic subscriptions and registered regulatory inputs additionally require migration **`0017_orchestration_integrations`**. Use a tenant key with `orchestration:write` for writes and `orchestration:read` for status:
+
+| Endpoint | Behavior |
+|---|---|
+| `PUT /v1/orchestration/profile` | Save tenant-supplied NBFC facts using the real Applicability agent schema; `id` must equal the authenticated tenant. Unknown facts stay unknown. |
+| `GET /v1/orchestration/profile` | Read the authenticated tenant's saved profile. |
+| `POST /v1/orchestration/assessments/from-regulatory` | Accept `{ "regulatory_workflow_id": "reg-...", "regulation": { ... } }`, load the published real Graph A event and saved profile, and durably queue Graph B (`202`). Caller-supplied events/profiles are rejected on this route. |
+| `GET /v1/orchestration/events/{event_id}/dispatch` | Inspect tenant-scoped delivery status and the assessment workflow ID. `DISPATCHED` means handed to Graph B, not approved or closed. |
+| `GET /v1/orchestration/runs/{workflow_id}` | Read persisted applicability, impact, verification, remediation and review state. |
+
+The structured `regulation` is **explicit caller-authored input**, not automatically extracted or independently verified legal scope. It must use the real `RegulatoryDocument` schema in `Applicability-Agent/compli_core/models/regulation.py`: `id` equals the published corpus `document_id`; title/source URL match the persisted document; issue/effective dates and circular reference must be supplied. Its clauses must exactly cover the published changed clause IDs/text. Explicit document/clause scope criteria and supported affected business areas are required. Missing metadata, deleted-only changes without new text, contract-input publications and unapproved deterministic-only events fail visibly. This validation proves source-text linkage, not the correctness of scope rules or business-area assignments.
+
+The first accepted profile/regulation snapshots and their hashes are frozen in the durable outbox and retained in Graph B state/audit history. Duplicate requests reuse delivery; different snapshots for the same event/tenant are rejected. Beat recovery drains accepted requests after a lost notification or restart. Failed assessments require the existing workflow retry endpoint before delivery retry. Existing contract-input endpoints remain available and separate.
+
+### Automatic tenant delivery and regulatory metadata
+
+| Endpoint | Required capability and behavior |
+|---|---|
+| `PUT /v1/orchestration/subscription` | Tenant `orchestration:write`; body `{ "enabled": true }` opts in using a saved profile; `false` opts out. |
+| `GET /v1/orchestration/subscription` | Tenant `orchestration:read`; inspect own enrolment. |
+| `POST /v1/orchestration/regulatory/runs/{id}/assessment-input/propose` | Operator `ingestion:write` + `orchestration:write`; configured generation model proposes metadata from the actual persisted source, with exact supporting quotes. No synthetic fallback or silent truncation. |
+| `PUT /v1/orchestration/regulatory/runs/{id}/assessment-input` | Same operator scopes; explicitly register `{ "regulation": { ... } }` after checking scope, dates and business-area assignments. Input is immutable for that publication. |
+| `GET /v1/orchestration/regulatory/runs/{id}/assessment-input` | Operator `ingestion:write` + `orchestration:read`; inspect registered input. |
+
+Publication atomically creates outbox references for **active tenants enrolled before publication**. It does not backfill older events. Missing metadata/profile data produces visible `RETRY` status; registering metadata and the existing Beat recovery resolve the reference into frozen profile/input snapshots and run Graph B. Opting out or suspending a tenant cancels unresolved automatic requests; already accepted workflows continue. PostgreSQL advisory locks fence competing delivery workers. No subscription is assumed for existing tenants.
+
+Model metadata output is a **proposal**, not verified legal interpretation: schema validation and exact supporting quotes cannot prove semantic entailment or correct scope. An operator must register it explicitly. Missing model keys, unsupported metadata, deleted-only changes, oversized source text and absent source quotes fail visibly. This prevents an unsupported default from silently becoming an applicability rule. Human OIDC identity is still deferred.
+
+### Graph B to operational backend records
+
+Every detected impact now receives a real Remediation Agent invocation. The resulting plan includes all artifacts, unique control/ticket/test IDs, the union of required reviewers and `impact_plan_links` linking every impact and clause. A failed impact-to-plan conversion fails the stage rather than silently dropping that impact.
+
+For the real persisted-profile path, Graph B state/audit and its tenant-scoped `reg_assessments` projection commit together. Read it through `GET /v1/compliance/checks/{workflow_id}` or the existing checks list (`applicability:read`). Degraded verification remains `PENDING_REVIEW`, with no inferred compliance or closure.
+
+After Graph B approves a plan, the same transaction inserts it into `remediation_plans`; read it through `GET /v1/compliance/remediate/{remediation_id}` (`remediation:read`). It enters the existing operational review queue, retaining **all required approvers**. Graph B's single decision does not satisfy Team 3's full quorum; operational approval, action dispatch and evidence closure continue through the existing remediation endpoints. Replaying workflow persistence never overwrites those operational decisions/actions/evidence. Low-confidence plans remain blocked. These are internal action records, not live Jira/ServiceNow tickets.
+
+For PowerShell, with `$headers` containing the tenant bearer key and files containing actual approved inputs:
+
+```powershell
+Invoke-RestMethod -Method Put -Uri 'http://127.0.0.1:8000/v1/orchestration/profile' -Headers $headers -ContentType 'application/json' -Body (Get-Content -Raw .\nbfc-profile.json)
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/v1/orchestration/assessments/from-regulatory' -Headers $headers -ContentType 'application/json' -Body (Get-Content -Raw .\assessment-request.json)
+# Use event_id from the 202 response; then use assessment_workflow_id from dispatch status.
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/v1/orchestration/events/$eventId/dispatch" -Headers $headers
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/v1/orchestration/runs/$workflowId" -Headers $headers
+```
+
+Validation: `python -m pytest tests/test_tenant_assessment_integration.py tests/test_ingestion_langgraph.py -q`. The real PDF/PostgreSQL/authentication/restart case requires a disposable `COMPLYR_TEST_DATABASE_URL` whose database name starts with `complyr_test`; it applies and rolls back migrations. Never point it at application data. Without this variable, PostgreSQL execution is explicitly skipped. The test uses synthetic source documents and real agents with model credentials disabled, so it proves the degraded-mode review path rather than live model entailment or legal accuracy.
+
+Full integration validation: `python -m pytest tests/test_orchestration_completion.py tests/test_ingestion_langgraph.py tests/test_postgres_orchestration.py -q`. CI supplies the isolated PostgreSQL database and verifies automatic fan-out, all-impact remediation, backend reads, full operational quorum, replay safety, competing workers and transaction rollback.
+
+For a live acceptance run, use an already published, operator-approved **real RBI** workflow with full model verification, registered non-synthetic regulation input and actual saved tenant facts. Set `COMPLYR_OPERATOR_API_KEY`, `COMPLYR_TENANT_API_KEY` and `COMPLYR_APPROVED_REGULATORY_WORKFLOW` in your environment (never commit them). The tenant key also needs `applicability:read` and `remediation:read` alongside orchestration read/write. Run:
+
+```powershell
+python scripts/validate_live_orchestration.py --preflight
+python scripts/validate_live_orchestration.py --base-url http://127.0.0.1:8000
+```
+
+Exit `0` means the requested integration checks passed; `2` means a prerequisite, worker or human review is blocking; `1` means failure. The runner never auto-approves reviews or treats deterministic-only verification as a live pass. A successful run still does not prove remediation implementation or closure. No live acceptance is claimed without an actual successful run against configured services and approved inputs.
+
 ## 4. SDK Usage (Python & JS/TS)
 
 Both SDKs use a single tenant-scoped API key (`Authorization: Bearer <key>`) and expose the same core operations: `watch`, `check`, `explain`, `map`, `remediate`, `evidence`, `kyc`, and `vendor`.
@@ -171,6 +252,14 @@ Every endpoint (except `/health`, the static `/console` shell, and dev-only docs
 
 ## 7. Security, Privacy & Sovereign Deployment
 
+### Sanctions screening availability
+
+`POST /v1/kyc/sanctions/screen` returns `verdict: "SCREENING_UNAVAILABLE"`, `screening_status: "UNAVAILABLE"` and `human_review_required: true` if the provider is missing, fails, or violates the provider response contract. `unavailable_reason` is a sanitized code: `PROVIDER_NOT_CONFIGURED`, `PROVIDER_ERROR`, or `INVALID_PROVIDER_RESPONSE`. The endpoint still returns HTTP `200` for this structured outcome; clients must inspect the body and must not interpret transport success or an empty `matches` list as clearance. A successful provider call with no matches remains `CLEAR` with `screening_status: "COMPLETED"`. Caller-supplied false-positive rationale cannot override unavailable screening. This guard does not configure a live provider or verify reviewer identity.
+
+The response adds `screening_status` and `unavailable_reason`; newly generated receipt hashes include both fields. Previously stored receipts are not rewritten.
+
+### Platform controls
+
 - **Multi-Tenant Isolation:** Tenant-bound API keys (never trusting `X-Tenant-ID`), application-level filtering, and native **PostgreSQL Row-Level Security (RLS)** policies (`0012`–`0016`) enforced per transaction via `app.db.set_tenant_context()` / `tenant_session()`. Assurance grant verification enforces tenant match and requires the `X-Assurance-Token` header (query-string tokens disabled).
 - **Human Authentication (OIDC/MFA):** HTTPS-only, TTL-cached JWKS verification supporting Keycloak, Auth0, and Microsoft Entra ID (`app/oidc_auth.py`), with MFA claim checks and role-to-scope RBAC.
 - **Hardened Ingestion & Containers:** HTTPS domain allowlists with per-hop SSRF/DNS validation, `defusedxml`, PDF page/pixel/OCR timeout caps, atomic write-once storage with SHA-256 verification, JSON-only Celery serialization, sliding-window rate limiting (memory or Redis), non-root container (`10001:10001`), read-only rootfs, and dropped Linux capabilities.
@@ -236,7 +325,7 @@ regulatory/           Persistent Regulation API & SQLAlchemy repositories
 orchestration/        Two-tier LangGraph orchestration & PostgreSQL persistence
 verifier_agent/       Grounded-or-silent claim verification agent (batched entailment)
 team3_remediation/    Remediation planning, closure & human review workflows
-alembic/              Database migrations (0001_initial_schema -> 0016_kyc_case_files)
+alembic/              Database migrations (0001_initial_schema -> 0017_orchestration_integrations)
 sdk/                  Python (sdk/python/) & JS/TS (sdk/js/) single-API-key SDKs
 console-spa/          React/TypeScript dark-mode Console SPA
 deploy/               Terraform IaC, PostgreSQL role SQL, Prometheus & Alertmanager configs

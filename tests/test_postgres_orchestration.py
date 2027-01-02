@@ -43,7 +43,8 @@ def services(pg_database, monkeypatch):
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
     url, engine = pg_database
     with engine.begin() as conn:
-        for table in ("orchestration_events", "orchestration_approvals", "orchestration_dispatch_outbox", "orchestration_runs"):
+        for table in ("orchestration_regulatory_inputs", "orchestration_subscriptions", "orchestration_events",
+                      "orchestration_approvals", "orchestration_dispatch_outbox", "orchestration_runs"):
             conn.execute(text(f"DELETE FROM {table}"))
     opened = []
 
@@ -254,6 +255,37 @@ def test_failed_assessment_is_not_silently_marked_dispatched(services, monkeypat
     service.retry(failed["workflow_id"], "tenant-a")
     service.drain_dispatches()
     assert service.dispatch_status(event()["event_id"])[0]["status"] == "DISPATCHED"
+
+
+def test_dispatch_lock_fences_other_replicas_without_poisoning_attempts(services):
+    first, second = services(), services()
+    first.store.enqueue_dispatch(event(), {"profile": profile(applicable=False), "regulation": regulation()})
+    row = first.dispatch_status(event()["event_id"])[0]
+    with first.store.execution_lock(f"dispatch:{row['id']}"):
+        assert second.drain_dispatches() == []
+    assert first.dispatch_status(event()["event_id"])[0]["attempts"] == 0
+    first.drain_dispatches()
+    assert first.dispatch_status(event()["event_id"])[0]["status"] == "DISPATCHED"
+    assert len(first.list_runs(tenant_id="tenant-a", graph="assessment")) == 1
+
+
+def test_operational_projection_failure_rolls_back_run_audit_and_check(services, pg_database):
+    """Explicit malformed plan contract exercises transactional rollback, not live agents."""
+    _, engine = pg_database
+    service = services()
+    workflow, _ = service.store.create_run("projection-rollback", "assessment", "tenant-a", "projection-rollback")
+    state = {"workflow_id": workflow, "idempotency_key": "projection-rollback", "verified_change_event": event(),
+             "nbfc_profile": profile(), "regulation": regulation(),
+             "integration": {"mode": "persisted_tenant_profile"}, "applicability": {"confidence_score": 0.99},
+             "remediation": {"remediation_id": "malformed-projection"},
+             "audit": [{"event": "synthetic.projection", "at": "2026-01-01T00:00:00+00:00"}]}
+    with pytest.raises(ValueError):
+        service.store.persist_result(workflow, "tenant-a", "PLAN_APPROVED", state)
+    assert service.status(workflow, "tenant-a")["status"] == "RUNNING"
+    assert service.history(workflow, "tenant-a") == []
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM reg_assessments WHERE tenant_id='tenant-a' AND check_id=:id"),
+                            {"id": workflow}).scalar_one() == 0
 
 
 def test_fresh_python_process_can_resume_saved_review(pg_database, services):

@@ -203,18 +203,24 @@ def process_pdf_content(candidate: Candidate, content: bytes, content_type="appl
                 .where(TextChunk.id == row.id)
                 .values(search_vector=func.to_tsvector("english", row.content))
             )
+        workflow_id = None
+        if settings.auto_pipeline_enabled:
+            from orchestration.ingestion import enqueue_persisted_regulatory
+
+            workflow_id = enqueue_persisted_regulatory(session, version)
+        # The extracted version and Graph A request commit (or roll back) together.
         session.commit()
-        doc_id, ver_id = doc.id, version.id
-    if settings.auto_pipeline_enabled:
+    if workflow_id:
         try:
             from app.celery_app import celery_app
 
             celery_app.send_task(
-                "app.tasks.run_compliance_pipeline_task",
-                args=[doc_id, ver_id],
+                "app.tasks.run_regulatory_workflow_task",
+                args=[workflow_id],
             )
         except Exception as exc:
-            logger.warning("Could not enqueue compliance pipeline for doc=%s ver=%s: %s", doc_id, ver_id, exc)
+            logger.warning("Regulatory workflow %s saved; recovery will retry notification (%s)",
+                           workflow_id, type(exc).__name__)
     return "ingested"
 
 
